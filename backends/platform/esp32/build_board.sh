@@ -15,5 +15,17 @@ cd "$(dirname "$0")"
 # Generates components/gen_bmgr_codes for the board (shared by all build directories, so it is
 # regenerated on every call)
 idf.py bmgr -b "$board"
+# Defaults do not override options that already exist in sdkconfig.<board>: start from the
+# defaults again whenever they changed
+sdk="sdkconfig.$board"
+if [ -f "$sdk" ]; then
+	for d in sdkconfig.defaults "components/$board/sdkconfig.defaults.board"; do
+		if [ "$d" -nt "$sdk" ]; then
+			echo "$d changed: regenerating $sdk (the old one is kept as $sdk.bak)"
+			mv "$sdk" "$sdk.bak"
+			break
+		fi
+	done
+fi
 [ $# -eq 0 ] && set -- build
-exec idf.py -B "build_$board" -D SDKCONFIG="sdkconfig.$board" "$@"
+exec idf.py -B "build_$board" -D SDKCONFIG="$sdk" "$@"

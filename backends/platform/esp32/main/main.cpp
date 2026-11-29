@@ -258,10 +258,11 @@ void main_task(void *param) {
 }
 
 static void log_internal_heap(const char *when) {
-	ESP_LOGI(TAG, "Internal RAM %s: %u bytes free (DMA capable %u, largest block %u)", when,
+	ESP_LOGI(TAG, "Internal RAM %s: %u bytes free (DMA capable %u, largest block %u), PSRAM %u KiB free", when,
 		(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
 		(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA),
-		(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA));
+		(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA),
+		(unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)/1024));
 }
 
 //Logs the first failed allocations (size and caps), to find the next memory shortage quickly

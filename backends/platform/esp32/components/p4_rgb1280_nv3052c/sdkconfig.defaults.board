@@ -8,6 +8,8 @@ CONFIG_ESP32P4_REV_MIN_0=y
 
 CONFIG_SPIRAM=y
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# no secondary console (IDF default would mirror the app log to USB Serial/JTAG)
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # RGB driver of components/esp_lcd: the ISR fills the bounce buffers, keep it in IRAM.
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y

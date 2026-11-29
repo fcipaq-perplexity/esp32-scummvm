@@ -24,6 +24,10 @@ CONFIG_SPIRAM_SPEED_200M=y
 # RAM is left to FreeRTOS, the drivers and allocations that ask for it explicitly.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32767
+# Code and read-only data run from PSRAM, not flash: the LCD bounce buffer ISR reads the
+# framebuffer through the same L2 cache, and every code miss from the 40 MHz flash stalls it
+# long enough to run the LCD FIFO dry (shaking picture). Same as the extended screen firmware.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_CACHE_L2_CACHE_LINE_128B=y
 
