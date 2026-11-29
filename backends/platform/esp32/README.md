@@ -9,8 +9,8 @@ used in landscape (1280x720):
 
 | Board definition | Board | Console | Used hardware |
 |---|---|---|---|
-| `p4_rgb1280_nv3052c_v1_2` | board v1.2 | USB Serial/JTAG of the P4 (CDC-ACM) | display, touch (GT911), SD card, I2S audio, battery, menu button, power off |
-| `p4_rgb1280_nv3052c` | dev board (bring-up) | UART | display, SD card |
+| `p4_rgb1280_nv3052c_v1_2` | board v1.2 | UART0 (GPIO 37 / 38) | display, touch (GT911), SD card, I2S audio, battery, menu button, power off |
+| `p4_rgb1280_nv3052c` | dev board (bring-up) | UART0 (GPIO 37 / 38) | display, SD card |
 
 The board definitions (ESP Board Manager), the modified `esp_lcd` driver and the `ui_gfx` graphics
 library are copied from esp_extended_screen into `components/`. The `esp_lcd` override only works
