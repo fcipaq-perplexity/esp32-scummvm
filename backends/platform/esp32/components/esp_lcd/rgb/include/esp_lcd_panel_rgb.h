@@ -296,6 +296,8 @@ typedef struct {
     uint32_t bad_min;           /*!< lowest refill interrupt count seen in a bad frame */
     uint32_t bad_max;           /*!< highest refill interrupt count seen in a bad frame */
     uint32_t expected;          /*!< expected refill interrupts per frame */
+    uint32_t caught_up;         /*!< extra refills for EOF interrupts that were merged into one */
+    uint32_t unmatched;         /*!< EOF interrupts whose descriptor address was not in the bounce buffer list */
 } esp_lcd_rgb_bb_stats_t;
 
 /**

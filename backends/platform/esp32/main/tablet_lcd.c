@@ -380,14 +380,14 @@ static void bb_stats_task(void *arg)
         if (st.bad_frames || st.long_fill || st.cpu_fills || ++quiet >= 5) {
             esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, true);
             if (st.bad_frames) {
-                ESP_LOGI(TAG, "frames %u, bad %u (refills %u..%u, expected %u) | max fill %u us (budget %u us), max interval %u us, long %u",
+                ESP_LOGI(TAG, "frames %u, bad %u (refills %u..%u, expected %u), caught up %u, unmatched %u | max fill %u us (budget %u us), long %u",
                          (unsigned)st.frames, (unsigned)st.bad_frames, (unsigned)st.bad_min, (unsigned)st.bad_max,
-                         (unsigned)st.expected, (unsigned)st.max_fill_us, (unsigned)st.budget_us,
-                         (unsigned)st.max_interval_us, (unsigned)st.long_fill);
+                         (unsigned)st.expected, (unsigned)st.caught_up, (unsigned)st.unmatched,
+                         (unsigned)st.max_fill_us, (unsigned)st.budget_us, (unsigned)st.long_fill);
             } else {
-                ESP_LOGI(TAG, "frames %u, bad 0 | max fill %u us (budget %u us), max interval %u us, long %u",
-                         (unsigned)st.frames, (unsigned)st.max_fill_us, (unsigned)st.budget_us,
-                         (unsigned)st.max_interval_us, (unsigned)st.long_fill);
+                ESP_LOGI(TAG, "frames %u, bad 0, caught up %u, unmatched %u | max fill %u us (budget %u us), long %u",
+                         (unsigned)st.frames, (unsigned)st.caught_up, (unsigned)st.unmatched,
+                         (unsigned)st.max_fill_us, (unsigned)st.budget_us, (unsigned)st.long_fill);
             }
             quiet = 0;
         }

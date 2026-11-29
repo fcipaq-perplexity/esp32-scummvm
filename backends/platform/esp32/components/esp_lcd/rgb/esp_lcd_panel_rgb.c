@@ -67,6 +67,8 @@ static DRAM_ATTR struct {
     uint32_t frames;            /* frame restarts */
     uint32_t bad_frames;        /* frames with another number of refill interrupts than expected */
     uint32_t bad_min, bad_max;  /* lowest and highest refill count seen in a bad frame */
+    uint32_t caught_up;         /* extra refills for EOF interrupts that were merged */
+    uint32_t unmatched;         /* EOF descriptor addresses outside the bounce buffer list */
     uint32_t dma_start;         /* cycle count when the running DMA refill was started */
 } s_bb_stats;
 #include "esp_rom_sys.h"
@@ -99,6 +101,9 @@ static DRAM_ATTR struct {
 #else
 #error "Unsupported GDMA bus type for RGB LCD"
 #endif
+
+// Distance between two GDMA link list items (3 words, aligned like the list, see gdma_link.c)
+#define LCD_GDMA_LLI_STRIDE ((12 + LCD_GDMA_DESCRIPTOR_ALIGN - 1) & ~(LCD_GDMA_DESCRIPTOR_ALIGN - 1))
 
 #ifdef CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM
 #define RGB_LCD_PANEL_BOUNCE_BUF_NUM     CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM // bounce buffer number
@@ -172,6 +177,7 @@ struct esp_rgb_panel_t {
     uint32_t src_clk_hz;   // Peripheral source clock resolution
     esp_lcd_rgb_timing_t timings;   // RGB timing parameters (e.g. pclk, sync pulse, porch width)
     int bounce_pos_px;              // Position in whatever source material is used for the bounce buffer, in pixels
+    size_t bb_nodes;                // DMA descriptors per bounce buffer in dma_bb_link
 #if CONFIG_LCD_RGB_BOUNCE_DMA
     gdma_channel_handle_t m2m_tx;   // memory-to-memory DMA that refills the bounce buffers from the frame buffers
     gdma_channel_handle_t m2m_rx;
@@ -1050,12 +1056,41 @@ static IRAM_ATTR bool lcd_rgb_panel_eof_handler(gdma_channel_handle_t dma_chan, 
     if (rgb_panel->bb_size) {
         // in bounce buffer mode, the DMA EOF means time to fill the finished bounce buffer
         // Figure out which bounce buffer to write to
+        // Which bounce buffer did the LCD DMA just finish? The EOF descriptor tells, so EOF events
+        // that were merged into one interrupt (the previous refill took longer than one bounce
+        // buffer) are caught up here instead of putting the following refills out of step.
+        int done = -1;
+        uintptr_t head = gdma_link_get_head_addr(rgb_panel->dma_bb_link);
+        uintptr_t span = rgb_panel->bb_nodes * LCD_GDMA_LLI_STRIDE;
+        uintptr_t eof = event_data ? (uintptr_t)event_data->tx_eof_desc_addr : 0;
+        if (span && eof >= head && eof < head + span * RGB_LCD_PANEL_BOUNCE_BUF_NUM) {
+            done = (int)((eof - head) / span);
+        } else {
+            s_bb_stats.unmatched++;
+        }
+        int todo = 1;
         portENTER_CRITICAL_ISR(&rgb_panel->spinlock);
-        int bb = rgb_panel->bb_eof_count % RGB_LCD_PANEL_BOUNCE_BUF_NUM;
-        rgb_panel->bb_eof_count++;
+        int next = rgb_panel->bb_eof_count % RGB_LCD_PANEL_BOUNCE_BUF_NUM;
         portEXIT_CRITICAL_ISR(&rgb_panel->spinlock);
+        if (done >= 0) {
+            todo = (done - next + RGB_LCD_PANEL_BOUNCE_BUF_NUM) % RGB_LCD_PANEL_BOUNCE_BUF_NUM + 1;
+            if (todo == RGB_LCD_PANEL_BOUNCE_BUF_NUM) {
+                todo = 0;   // that buffer was already refilled by a catch-up
+            }
+        }
         uint32_t t0 = esp_cpu_get_cycle_count();
-        need_yield = lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[bb]);
+        for (int i = 0; i < todo; i++) {
+            portENTER_CRITICAL_ISR(&rgb_panel->spinlock);
+            int bb = rgb_panel->bb_eof_count % RGB_LCD_PANEL_BOUNCE_BUF_NUM;
+            rgb_panel->bb_eof_count++;
+            portEXIT_CRITICAL_ISR(&rgb_panel->spinlock);
+            if (lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[bb])) {
+                need_yield = true;
+            }
+        }
+        if (todo > 1) {
+            s_bb_stats.caught_up += todo - 1;
+        }
         uint32_t t1 = esp_cpu_get_cycle_count();
         uint32_t fill = t1 - t0;
         if (s_bb_stats.last_eof) {
@@ -1256,6 +1291,7 @@ static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
         // DMA is used to convey the bounce buffer
         size_t buffer_alignment = rgb_panel->int_mem_align;
         size_t num_dma_nodes_per_bounce_buffer = esp_dma_calculate_node_count(rgb_panel->bb_size, buffer_alignment, LCD_DMA_DESCRIPTOR_BUFFER_MAX_SIZE);
+        rgb_panel->bb_nodes = num_dma_nodes_per_bounce_buffer;
         gdma_link_list_config_t link_cfg = {
             .item_alignment = LCD_GDMA_DESCRIPTOR_ALIGN,
             .num_items = num_dma_nodes_per_bounce_buffer * RGB_LCD_PANEL_BOUNCE_BUF_NUM,
@@ -1635,7 +1671,11 @@ esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_r
     stats->bad_min = s_bb_stats.bad_min;
     stats->bad_max = s_bb_stats.bad_max;
     stats->expected = rgb_panel->expect_eof_count;
+    stats->caught_up = s_bb_stats.caught_up;
+    stats->unmatched = s_bb_stats.unmatched;
     if (reset) {
+        s_bb_stats.caught_up = 0;
+        s_bb_stats.unmatched = 0;
         s_bb_stats.cpu_fills = 0;
         s_bb_stats.frames = 0;
         s_bb_stats.bad_frames = 0;
