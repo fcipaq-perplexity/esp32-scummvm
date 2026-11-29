@@ -286,10 +286,11 @@ esp_err_t esp_lcd_rgb_panel_set_yuv_conversion(esp_lcd_panel_handle_t panel, con
 typedef struct {
     uint32_t budget_us;         /*!< time the LCD needs to send one bounce buffer */
     uint32_t max_interval_us;   /*!< longest time between two refill interrupts (should be about budget_us) */
-    uint32_t max_fill_us;       /*!< longest refill (copy from the framebuffer) */
+    uint32_t max_fill_us;       /*!< longest refill (copy from the framebuffer; with CONFIG_LCD_RGB_BOUNCE_DMA the DMA transfer time) */
     uint32_t fills;             /*!< refills since the last reset */
     uint32_t late_interval;     /*!< refill interrupts later than 1.25 x budget */
     uint32_t long_fill;         /*!< refills that took longer than half the budget */
+    uint32_t cpu_fills;         /*!< refills done by the CPU although the DMA refill is enabled */
 } esp_lcd_rgb_bb_stats_t;
 
 /**

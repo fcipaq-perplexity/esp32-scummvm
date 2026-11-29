@@ -20,6 +20,16 @@ menu "ESP-Driver:LCD Controller Configurations"
                 Only need to enable it when in your application, the DMA can't deliver data
                 as fast as the LCD consumes it.
 
+        config LCD_RGB_BOUNCE_DMA
+            bool "Refill the bounce buffers by DMA instead of a CPU copy"
+            depends on IDF_TARGET_ESP32P4
+            default y
+            help
+                A memory-to-memory GDMA channel (highest priority) copies the frame buffer sections
+                into the bounce buffers. It reads PSRAM directly instead of through the L2 cache,
+                so heavy CPU load does not slow the refill down. Needs a few KiB of internal RAM
+                for the prepared link lists. Falls back to the CPU copy if the setup fails.
+
         config LCD_RGB_SPLIT_FRAME
             bool "Scan out every RGB frame in two halves (vertical resolution workaround)"
             depends on IDF_TARGET_ESP32P4

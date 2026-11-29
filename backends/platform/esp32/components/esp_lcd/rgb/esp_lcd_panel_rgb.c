@@ -51,6 +51,7 @@
 #include "esp_private/sleep_retention.h"
 #include "esp_cpu.h"
 #include "esp_private/esp_clk.h"
+#include "hal/gdma_ll.h"
 
 /* Bounce buffer refill statistics (ScummVM tablet port, see esp_lcd_rgb_panel_get_bb_stats) */
 static DRAM_ATTR struct {
@@ -61,6 +62,8 @@ static DRAM_ATTR struct {
     uint32_t late_interval;     /* EOF ISR entries later than 1.25 bounce buffer times */
     uint32_t long_fill;         /* refills longer than half a bounce buffer time */
     uint32_t budget;            /* one bounce buffer time, cycles */
+    uint32_t cpu_fills;         /* refills done by the CPU although the DMA refill is enabled */
+    uint32_t dma_start;         /* cycle count when the running DMA refill was started */
 } s_bb_stats;
 #include "esp_rom_sys.h"
 #include "driver/gptimer.h"
@@ -116,6 +119,9 @@ static void lcd_rgb_panel_release_gpio(esp_rgb_panel_t *rgb_panel);
 static void lcd_rgb_panel_start_transmission(esp_rgb_panel_t *rgb_panel);
 static void rgb_lcd_default_isr_handler(void *args);
 static esp_err_t lcd_rgb_panel_init_vsync_timer(esp_rgb_panel_t *rgb_panel);
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+static esp_err_t lcd_rgb_panel_init_bb_dma(esp_rgb_panel_t *rgb_panel);
+#endif
 
 struct esp_rgb_panel_t {
     esp_lcd_panel_t base;  // Base class of generic lcd panel
@@ -158,6 +164,15 @@ struct esp_rgb_panel_t {
     uint32_t src_clk_hz;   // Peripheral source clock resolution
     esp_lcd_rgb_timing_t timings;   // RGB timing parameters (e.g. pclk, sync pulse, porch width)
     int bounce_pos_px;              // Position in whatever source material is used for the bounce buffer, in pixels
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+    gdma_channel_handle_t m2m_tx;   // memory-to-memory DMA that refills the bounce buffers from the frame buffers
+    gdma_channel_handle_t m2m_rx;
+    gdma_link_list_handle_t m2m_rx_link[RGB_LCD_PANEL_BOUNCE_BUF_NUM]; // one per bounce buffer
+    gdma_link_list_handle_t *m2m_tx_link; // one per frame buffer section of bb_size bytes: [fb * m2m_sections + section]
+    size_t m2m_sections;            // fb_size / bb_size
+    volatile bool m2m_busy;         // a DMA refill is running
+    bool m2m_ready;                 // DMA refill set up
+#endif
     size_t bb_eof_count;            // record the number we received the DMA EOF event, compare with `expect_eof_count` in the VSYNC_END ISR
     size_t expect_eof_count;        // record the number of DMA EOF event we expected to receive
     esp_lcd_rgb_panel_draw_buf_complete_cb_t on_color_trans_done; // draw buffer completes
@@ -442,6 +457,9 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
     ESP_GOTO_ON_ERROR(lcd_rgb_panel_alloc_frame_buffers(rgb_panel, rgb_panel_config), err, TAG, "alloc frame buffers failed");
     // initialize DMA descriptor link
     ESP_GOTO_ON_ERROR(lcd_rgb_panel_init_trans_link(rgb_panel), err, TAG, "init DMA link failed");
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+    lcd_rgb_panel_init_bb_dma(rgb_panel);
+#endif
 
     // configure GPIO
     ret = lcd_rgb_panel_configure_gpio(rgb_panel, rgb_panel_config);
@@ -951,13 +969,34 @@ static IRAM_ATTR bool lcd_rgb_panel_fill_bounce_buffer(esp_rgb_panel_t *panel, u
             }
         }
     } else {
-        // copy partial frame buffer to the bounce buffer
-        // Note: if the frame buffer is behind a cache, and the cache is disabled, crash would happen here when auto write back happens
-        memcpy(buffer, &panel->fbs[panel->bb_fb_index][panel->bounce_pos_px * bytes_per_pixel], panel->bb_size);
-    }
-    // do memory sync if the bounce buffer is behind the cache
-    if (panel->flags.bb_behind_cache) {
-        esp_cache_msync(buffer, panel->bb_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        bool done = false;
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+        // Refill by DMA: it reads the frame buffer from PSRAM directly, not through the L2 cache
+        // that the CPUs load heavily (the CPU copy got up to 3x slower then and ran the LCD FIFO dry)
+        if (panel->m2m_ready && !panel->m2m_busy) {
+            int bb = (buffer == panel->bounce_buffer[0]) ? 0 : 1;
+            size_t section = (size_t)panel->bounce_pos_px * bytes_per_pixel / panel->bb_size;
+            if (section < panel->m2m_sections) {
+                panel->m2m_busy = true;
+                s_bb_stats.dma_start = esp_cpu_get_cycle_count();
+                gdma_start(panel->m2m_rx, gdma_link_get_head_addr(panel->m2m_rx_link[bb]));
+                gdma_start(panel->m2m_tx, gdma_link_get_head_addr(panel->m2m_tx_link[panel->bb_fb_index * panel->m2m_sections + section]));
+                done = true;
+            }
+        }
+        if (!done && panel->m2m_ready) {
+            s_bb_stats.cpu_fills++;
+        }
+#endif
+        if (!done) {
+            // copy partial frame buffer to the bounce buffer
+            // Note: if the frame buffer is behind a cache, and the cache is disabled, crash would happen here when auto write back happens
+            memcpy(buffer, &panel->fbs[panel->bb_fb_index][panel->bounce_pos_px * bytes_per_pixel], panel->bb_size);
+            // do memory sync if the bounce buffer is behind the cache
+            if (panel->flags.bb_behind_cache) {
+                esp_cache_msync(buffer, panel->bb_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+            }
+        }
     }
 
     panel->bounce_pos_px += panel->bb_size / bytes_per_pixel;
@@ -1067,6 +1106,130 @@ static esp_err_t lcd_rgb_create_dma_channel(esp_rgb_panel_t *rgb_panel)
 // so we use a dedicated DMA link (called restart link) to restart the transaction
 #define LCD_FIFO_PRESERVE_SIZE_PX (LCD_LL_FIFO_DEPTH + 1)
 #endif
+
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+static IRAM_ATTR bool lcd_rgb_m2m_rx_eof(gdma_channel_handle_t dma_chan, gdma_event_data_t *event_data, void *user_data)
+{
+    (void)dma_chan; (void)event_data;
+    esp_rgb_panel_t *rgb_panel = (esp_rgb_panel_t *)user_data;
+    uint32_t t = esp_cpu_get_cycle_count() - s_bb_stats.dma_start;
+    if (t > s_bb_stats.max_fill) s_bb_stats.max_fill = t;
+    if (s_bb_stats.budget && t > s_bb_stats.budget / 2) s_bb_stats.long_fill++;
+    rgb_panel->m2m_busy = false;
+    return false;
+}
+
+// Memory-to-memory DMA for the bounce buffer refill. Prepared link lists: one TX list per frame
+// buffer section (bb_size bytes), one RX list per bounce buffer; the EOF ISR only starts them.
+// On any failure the CPU copy is used.
+static esp_err_t lcd_rgb_panel_init_bb_dma(esp_rgb_panel_t *rgb_panel)
+{
+    if (!rgb_panel->bb_size || rgb_panel->num_fbs == 0) {
+        return ESP_OK;
+    }
+    esp_err_t ret = ESP_OK;
+    gdma_channel_alloc_config_t chan_cfg = {
+#if CONFIG_LCD_RGB_ISR_IRAM_SAFE
+        .flags.isr_cache_safe = true,
+#endif
+    };
+    ESP_RETURN_ON_ERROR(gdma_new_axi_channel(&chan_cfg, &rgb_panel->m2m_tx, &rgb_panel->m2m_rx), TAG, "alloc M2M DMA failed");
+    gdma_reset(rgb_panel->m2m_tx);
+    gdma_reset(rgb_panel->m2m_rx);
+    gdma_trigger_t m2m_trigger = GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_M2M, 0);
+    uint32_t free_mask = 0;
+    gdma_get_free_m2m_trig_id_mask(rgb_panel->m2m_tx, &free_mask);
+    ESP_GOTO_ON_FALSE(free_mask, ESP_ERR_NOT_FOUND, err, TAG, "no free M2M trigger");
+    m2m_trigger.instance_id = __builtin_ctz(free_mask);
+    ESP_GOTO_ON_ERROR(gdma_connect(rgb_panel->m2m_rx, m2m_trigger), err, TAG, "M2M rx connect failed");
+    ESP_GOTO_ON_ERROR(gdma_connect(rgb_panel->m2m_tx, m2m_trigger), err, TAG, "M2M tx connect failed");
+    // the link lists are reused: no owner check, no descriptor write back
+    gdma_strategy_config_t strategy = {
+        .owner_check = false,
+        .auto_update_desc = false,
+        .eof_till_data_popped = true,
+    };
+    gdma_apply_strategy(rgb_panel->m2m_tx, &strategy);
+    gdma_apply_strategy(rgb_panel->m2m_rx, &strategy);
+    gdma_transfer_config_t trans_cfg = {
+        .max_data_burst_size = 64,
+        .access_ext_mem = true,
+    };
+    ESP_GOTO_ON_ERROR(gdma_config_transfer(rgb_panel->m2m_tx, &trans_cfg), err, TAG, "M2M tx config failed");
+    ESP_GOTO_ON_ERROR(gdma_config_transfer(rgb_panel->m2m_rx, &trans_cfg), err, TAG, "M2M rx config failed");
+    // the refill must win against other DMA users of the bus
+    gdma_set_priority(rgb_panel->m2m_tx, GDMA_LL_CHANNEL_MAX_PRIORITY);
+    gdma_set_priority(rgb_panel->m2m_rx, GDMA_LL_CHANNEL_MAX_PRIORITY);
+
+    size_t tx_int_align = 0, tx_ext_align = 0, rx_int_align = 0, rx_ext_align = 0;
+    gdma_get_alignment_constraints(rgb_panel->m2m_tx, &tx_int_align, &tx_ext_align);
+    gdma_get_alignment_constraints(rgb_panel->m2m_rx, &rx_int_align, &rx_ext_align);
+    size_t src_align = esp_ptr_external_ram(rgb_panel->fbs[0]) ? tx_ext_align : tx_int_align;
+    size_t dst_align = rx_int_align;
+    if (src_align < 1) src_align = 1;
+    if (dst_align < 1) dst_align = 1;
+    ESP_GOTO_ON_FALSE(rgb_panel->bb_size % src_align == 0 && rgb_panel->bb_size % dst_align == 0, ESP_ERR_INVALID_SIZE, err, TAG,
+                      "bounce buffer size %u does not fit the M2M DMA alignment (%u / %u)",
+                      (unsigned)rgb_panel->bb_size, (unsigned)src_align, (unsigned)dst_align);
+    for (int i = 0; i < RGB_LCD_PANEL_BOUNCE_BUF_NUM; i++) {
+        ESP_GOTO_ON_FALSE(((uintptr_t)rgb_panel->bounce_buffer[i] % dst_align) == 0, ESP_ERR_INVALID_ARG, err, TAG, "bounce buffer alignment");
+    }
+    for (int i = 0; i < rgb_panel->num_fbs; i++) {
+        ESP_GOTO_ON_FALSE(((uintptr_t)rgb_panel->fbs[i] % src_align) == 0, ESP_ERR_INVALID_ARG, err, TAG, "frame buffer alignment");
+    }
+
+    // RX: one list per bounce buffer
+    size_t rx_nodes = esp_dma_calculate_node_count(rgb_panel->bb_size, dst_align, LCD_DMA_DESCRIPTOR_BUFFER_MAX_SIZE);
+    for (int i = 0; i < RGB_LCD_PANEL_BOUNCE_BUF_NUM; i++) {
+        gdma_link_list_config_t cfg = {
+            .item_alignment = LCD_GDMA_DESCRIPTOR_ALIGN,
+            .num_items = rx_nodes,
+            .flags = { .check_owner = true },
+        };
+        ESP_GOTO_ON_ERROR(gdma_new_link_list(&cfg, &rgb_panel->m2m_rx_link[i]), err, TAG, "M2M rx link failed");
+        gdma_buffer_mount_config_t mount = {
+            .buffer = rgb_panel->bounce_buffer[i],
+            .buffer_alignment = dst_align,
+            .length = rgb_panel->bb_size,
+            .flags = { .mark_eof = true, .mark_final = GDMA_FINAL_LINK_TO_NULL },
+        };
+        ESP_GOTO_ON_ERROR(gdma_link_mount_buffers(rgb_panel->m2m_rx_link[i], 0, &mount, 1, NULL), err, TAG, "M2M rx mount failed");
+    }
+    // TX: one list per frame buffer section
+    rgb_panel->m2m_sections = rgb_panel->fb_size / rgb_panel->bb_size;
+    size_t n_tx = rgb_panel->num_fbs * rgb_panel->m2m_sections;
+    rgb_panel->m2m_tx_link = heap_caps_calloc(n_tx, sizeof(gdma_link_list_handle_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    ESP_GOTO_ON_FALSE(rgb_panel->m2m_tx_link, ESP_ERR_NO_MEM, err, TAG, "no mem for M2M tx links");
+    size_t tx_nodes = esp_dma_calculate_node_count(rgb_panel->bb_size, src_align, LCD_DMA_DESCRIPTOR_BUFFER_MAX_SIZE);
+    for (size_t i = 0; i < n_tx; i++) {
+        gdma_link_list_config_t cfg = {
+            .item_alignment = LCD_GDMA_DESCRIPTOR_ALIGN,
+            .num_items = tx_nodes,
+            .flags = { .check_owner = true },
+        };
+        ESP_GOTO_ON_ERROR(gdma_new_link_list(&cfg, &rgb_panel->m2m_tx_link[i]), err, TAG, "M2M tx link failed");
+        gdma_buffer_mount_config_t mount = {
+            .buffer = rgb_panel->fbs[i / rgb_panel->m2m_sections] + (i % rgb_panel->m2m_sections) * rgb_panel->bb_size,
+            .buffer_alignment = src_align,
+            .length = rgb_panel->bb_size,
+            .flags = { .mark_eof = true, .mark_final = GDMA_FINAL_LINK_TO_NULL },
+        };
+        ESP_GOTO_ON_ERROR(gdma_link_mount_buffers(rgb_panel->m2m_tx_link[i], 0, &mount, 1, NULL), err, TAG, "M2M tx mount failed");
+    }
+    gdma_rx_event_callbacks_t cbs = { .on_recv_eof = lcd_rgb_m2m_rx_eof };
+    ESP_GOTO_ON_ERROR(gdma_register_rx_event_callbacks(rgb_panel->m2m_rx, &cbs, rgb_panel), err, TAG, "M2M rx callback failed");
+    rgb_panel->m2m_ready = true;
+    ESP_LOGI(TAG, "bounce buffers refilled by DMA (%u + %u link lists, alignment %u / %u)",
+             (unsigned)n_tx, (unsigned)RGB_LCD_PANEL_BOUNCE_BUF_NUM, (unsigned)src_align, (unsigned)dst_align);
+    return ESP_OK;
+
+err:
+    ESP_LOGW(TAG, "DMA refill not available (%s), the CPU copies the bounce buffers", esp_err_to_name(ret));
+    // keep it simple: leave the channels and lists allocated, the CPU path is used
+    rgb_panel->m2m_ready = false;
+    return ESP_OK;
+}
+#endif // CONFIG_LCD_RGB_BOUNCE_DMA
 
 static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
 {
@@ -1208,9 +1371,17 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
         if (panel->bounce_pos_px > bb_size_px * 2) {
             panel->bounce_pos_px = 0;
         }
-        // Pre-fill bounce buffer 0, if the EOF ISR didn't do that already
+        // Pre-fill bounce buffer 0, if the EOF ISR didn't do that already. It must be complete
+        // before the LCD DMA starts: CPU copy (the DMA refill completes asynchronously).
         if (panel->bounce_pos_px < bb_size_px) {
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+            bool ready = panel->m2m_ready;
+            panel->m2m_ready = false;
             lcd_rgb_panel_fill_bounce_buffer(panel, panel->bounce_buffer[0]);
+            panel->m2m_ready = ready;
+#else
+            lcd_rgb_panel_fill_bounce_buffer(panel, panel->bounce_buffer[0]);
+#endif
         }
     }
 
@@ -1250,8 +1421,15 @@ static void lcd_rgb_panel_start_transmission(esp_rgb_panel_t *rgb_panel)
     // pre-fill bounce buffers if needed
     if (rgb_panel->bb_size) {
         rgb_panel->bounce_pos_px = 0;
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+        bool ready = rgb_panel->m2m_ready;   // both must be complete before the LCD starts: CPU copy
+        rgb_panel->m2m_ready = false;
+#endif
         lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[0]);
         lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[1]);
+#if CONFIG_LCD_RGB_BOUNCE_DMA
+        rgb_panel->m2m_ready = ready;
+#endif
     }
 
     // the start of DMA should be prior to the start of LCD engine
@@ -1423,7 +1601,9 @@ esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_r
     stats->fills = s_bb_stats.fills;
     stats->late_interval = s_bb_stats.late_interval;
     stats->long_fill = s_bb_stats.long_fill;
+    stats->cpu_fills = s_bb_stats.cpu_fills;
     if (reset) {
+        s_bb_stats.cpu_fills = 0;
         s_bb_stats.max_interval = 0;
         s_bb_stats.max_fill = 0;
         s_bb_stats.fills = 0;
