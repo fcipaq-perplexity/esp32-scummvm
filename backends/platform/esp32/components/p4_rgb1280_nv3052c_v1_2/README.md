@@ -63,7 +63,7 @@ The LCD controller of the ESP32-P4 cannot count 1280 lines in one frame, so the 
 
 GPIO 54 is the chip enable of the ESP32-C6 Wi-Fi co-processor and the reset input of the panel, so one pulse resets both. ScummVM does not use Wi-Fi, the C6 just idles.
 
-1. The backend drives GPIO 20 (enable of the main regulator) high first thing in `app_main`, so the board stays on after the power button is released.
+1. The 2nd stage bootloader drives GPIO 20 (enable of the main regulator) high right at its start (`bootloader_components/tablet_boot_power`, `CONFIG_TABLET_BOOT_POWER_HOLD_GPIO=20` in `sdkconfig.defaults.board`), because loading the 12 MiB ScummVM image takes about 2 s; `app_main` holds it as well.
 2. `panel_power` enables LDO channel 4, parks SCK and MOSI low and resets the GT911.
 3. `lcd_spi_init` pulses GPIO 54 (resets the panel and the C6) and sends the init sequence. The pin stays an output driven high.
 4. `display_lcd` creates the RGB panel; the SD card (same IO domain as above) is mounted afterwards.

@@ -26,14 +26,20 @@ You need ESP-IDF **v6.0.3** (other v6.0.x releases should work, v6.1 does not be
 . $IDF_PATH/export.sh
 pip install esp-bmgr-assist
 cd backends/platform/esp32
-idf.py set-target esp32p4
-idf.py bmgr -b p4_rgb1280_nv3052c_v1_2      # or p4_rgb1280_nv3052c for the dev board
-idf.py build flash monitor
+./build_board.sh p4_rgb1280_nv3052c_v1_2                    # board v1.2
+./build_board.sh p4_rgb1280_nv3052c                         # dev board
+./build_board.sh p4_rgb1280_nv3052c_v1_2 flash monitor      # any idf.py targets after the board
 ```
 
-When you switch boards, delete `sdkconfig` (and preferably run `idf.py fullclean`) before
-`idf.py bmgr -b ...`: options that already exist in `sdkconfig` are not overwritten by the board
-defaults. Building takes a while as a lot of ScummVM code is compiled and linked in (the binary is
+`build_board.sh` regenerates the Board Manager code for the board (`idf.py bmgr -b <board>`) and
+builds it in its own directory `build_<board>` with its own `sdkconfig.<board>`, so both boards can
+be built side by side. The images are in `build_<board>/`: `bootloader/bootloader.bin` at 0x2000,
+`partition_table/partition-table.bin` at 0xA000 and `scummvm.bin` at 0x10000.
+
+If you change a board's `sdkconfig.defaults.board`, delete its `sdkconfig.<board>`: options that
+already exist there are not overwritten by the defaults. ScummVM itself is configured and built
+in the repository root; after a failed or old configure run `make distclean` there and delete the
+`build_<board>` directory. Building takes a while as a lot of ScummVM code is compiled and linked in (the binary is
 more than 10 MiB, flash must be 16 MiB).
 
 The panel needs the LCD bounce buffers (`bounce_buffer_size_px: 28800` in the board's

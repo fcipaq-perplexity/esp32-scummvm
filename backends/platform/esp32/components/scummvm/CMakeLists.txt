@@ -45,6 +45,17 @@ get_property(COMPILE_FLAGS GLOBAL PROPERTY COMPILE_FLAGS)
 string(REPLACE "\"" "" SCUMMVM_CXXFLAGS "${CMAKE_CXX_FLAGS}")
 string(REPLACE "\"" "" SCUMMVM_CFLAGS "${CMAKE_C_FLAGS}")
 
+#libpng: the ESP component uses upstream's prebuilt pnglibconf.h (see its CMakeLists.txt). Put a
+#copy where the ScummVM configure/make can find it next to png.h.
+set(SCUMMVM_PNGCONF_DIR "${CMAKE_BINARY_DIR}/scummvm_pnglibconf")
+file(MAKE_DIRECTORY "${SCUMMVM_PNGCONF_DIR}")
+configure_file("${COMPONENT_DIR}/../../managed_components/espressif__libpng/libpng/scripts/pnglibconf.h.prebuilt"
+	"${SCUMMVM_PNGCONF_DIR}/pnglibconf.h" COPYONLY)
+#An empty pkg-config search path: host libraries (curl, freetype, libpng, ...) must not leak into
+#the cross build.
+set(SCUMMVM_NO_PKGCONFIG_DIR "${CMAKE_BINARY_DIR}/scummvm_no_pkgconfig")
+file(MAKE_DIRECTORY "${SCUMMVM_NO_PKGCONFIG_DIR}")
+
 get_filename_component(compilerfile ${CMAKE_C_COMPILER} NAME)
 string(REGEX REPLACE "-[^-]*$" "" hostalias ${compilerfile})
 
@@ -56,7 +67,10 @@ externalproject_add(scummvm_build
 		COMMAND export HOST_ALIAS=${hostalias}
 		COMMAND export CXXFLAGS=${SCUMMVM_CXXFLAGS}
 		COMMAND export CFLAGS=${SCUMMVM_CFLAGS}
-		COMMAND ./configure --host=esp32 --enable-vkeybd --disable-all-engines ${ENGINE_SW}
+		COMMAND export PKG_CONFIG_LIBDIR=${SCUMMVM_NO_PKGCONFIG_DIR}
+		COMMAND export PKG_CONFIG_PATH=
+		COMMAND export ESP32_PNGCONF_CFLAGS=-I${SCUMMVM_PNGCONF_DIR}
+		COMMAND ./configure --host=esp32 --enable-vkeybd --disable-libcurl --disable-freetype2 --disable-all-engines ${ENGINE_SW}
 	BUILD_IN_SOURCE 1
 	BUILD_ALWAYS 0
 	BUILD_COMMAND make -j -C "${SCUMMVM_DIR}" libs

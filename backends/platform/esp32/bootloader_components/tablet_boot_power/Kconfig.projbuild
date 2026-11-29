@@ -1,0 +1,17 @@
+menu "ScummVM tablet: bootloader"
+
+    config TABLET_BOOT_POWER_HOLD_GPIO
+        int "Drive this GPIO high in the 2nd stage bootloader to keep the board powered (-1 = none)"
+        default -1
+        range -1 54
+        help
+            Board v1.2: GPIO 20, the enable pin of the main voltage regulator. The ScummVM image is
+            big and takes about 2 s to load; without this the board can switch off again before
+            app_main holds the power. Set by the board's sdkconfig.defaults.board.
+
+    config TABLET_BOOT_POWER_OFF_GPIO
+        int "Leave this GPIO floating in the bootloader (power off latch, -1 = none)"
+        default -1
+        range -1 54
+
+endmenu
