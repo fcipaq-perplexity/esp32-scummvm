@@ -21,6 +21,10 @@ bool tablet_ui_active(void);
  * True if the menu takes the contacts (also until the finger is lifted after it closed). */
 bool tablet_ui_touch(int cnt, const uint16_t *x, const uint16_t *y);
 
+/* Boot status screen: draws the text (lines separated by '\n', centered) on a dark background and
+ * shows it. Needs tablet_ui_init() and tablet_lcd_init(); only before the menu is used. */
+void tablet_ui_boot_text(const char *text);
+
 #ifdef __cplusplus
 }
 #endif

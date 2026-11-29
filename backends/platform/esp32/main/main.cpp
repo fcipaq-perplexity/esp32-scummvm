@@ -28,6 +28,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "posixesp-fs-factory.h"
 
 #define TAG "main"
@@ -289,27 +290,52 @@ int app_main() {
 		return 0;
 	}
 
+	//Boot status on the display (board v1.2 has no usable early console): menu buffer, backlight on
+	if (tablet_ui_init()!=ESP_OK) ESP_LOGW(TAG, "On-board menu not available");
+	tablet_backlight_set(80);
+	static const char *const reset_names[]={"unknown", "power on", "external", "software", "panic",
+		"interrupt watchdog", "task watchdog", "watchdog", "deep sleep", "brownout", "SDIO", "USB",
+		"JTAG", "eFuse error", "power glitch", "CPU lockup"};
+	esp_reset_reason_t rr=esp_reset_reason();
+	char status[192];
+	const char *last=(unsigned)rr<sizeof(reset_names)/sizeof(reset_names[0]) ? reset_names[rr] : "?";
+#define BOOT_STATUS(...) do { \
+		int n_=snprintf(status, sizeof(status), "ScummVM (last reset: %s)\n\n", last); \
+		snprintf(status+n_, sizeof(status)-n_, __VA_ARGS__); \
+		ESP_LOGI(TAG, "%s", status+n_); \
+		tablet_ui_boot_text(status); \
+	} while (0)
+
 	//Board v1.2: from here on the log goes to the USB CDC-ACM port (high-speed USB). Only after
 	//the LCD init: the two LCD bounce buffers need contiguous internal RAM that TinyUSB would split.
+	BOOT_STATUS("Starting USB console...");
 	esp_err_t usb_ret=tablet_usb_console_init();
-	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
+	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) {
+		ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
+		BOOT_STATUS("USB console failed: %s", esp_err_to_name(usb_ret));
+		vTaskDelay(pdMS_TO_TICKS(2000));
+	}
 	log_internal_heap("after LCD and USB init");
+
+	BOOT_STATUS("Mounting SD card...");
 	bool sd_ok=sdcard_mount_blkcache("/sdcard", 15);
 	if (sd_ok) tablet_settings_load();
-	tablet_settings_apply();		//backlight on
+	tablet_settings_apply();		//backlight from the settings
 
+	BOOT_STATUS("Starting battery, touch and button...");
 	if (tablet_battery_init()==ESP_OK) ESP_LOGI(TAG, "Battery measurement running");
-	if (tablet_ui_init()!=ESP_OK) ESP_LOGW(TAG, "On-board menu not available");
 	ret=tablet_touch_init();
 	if (ret!=ESP_OK) ESP_LOGW(TAG, "No touch input (%s)", esp_err_to_name(ret));
 	tablet_button_init();
 	log_internal_heap("before ScummVM");
 
 	if (!sd_ok) {
+		BOOT_STATUS("No SD card (or no FAT file system)\nScummVM needs the scummvm folder on the card");
 		ESP_LOGE(TAG, "ScummVM needs an SD card with the scummvm folder, halted");
 		return 0;
 	}
 
+	BOOT_STATUS("Starting ScummVM...");
 	g_system = OSystem_esp32_create(false);
 	assert(g_system);
 

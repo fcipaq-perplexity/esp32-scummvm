@@ -301,3 +301,27 @@ extern "C" bool tablet_ui_touch(int cnt, const uint16_t *x, const uint16_t *y)
     }
     return true;
 }
+
+extern "C" void tablet_ui_boot_text(const char *text)
+{
+    if (!s_off || !text) return;
+    draw_rect_fill(0, 0, TABLET_W - 1, TABLET_H - 1, C_BG, s_g);
+    const int fh = font_get_height(UI_FONT), pitch = fh + 14;
+    int lines = 1;
+    for (const char *p = text; *p; ++p) if (*p == '\n') ++lines;
+    int y = (TABLET_H - (lines * pitch - 14)) / 2;
+    char line[96];
+    const char *t = text;
+    for (;;) {
+        const char *e = strchr(t, '\n');
+        size_t n = e ? (size_t)(e - t) : strlen(t);
+        if (n >= sizeof(line)) n = sizeof(line) - 1;
+        memcpy(line, t, n);
+        line[n] = 0;
+        text_centered(TABLET_W / 2, y, C_TEXT, line);
+        y += pitch;
+        if (!e) break;
+        t = e + 1;
+    }
+    tablet_lcd_present(s_off, TABLET_W, TABLET_H);
+}
