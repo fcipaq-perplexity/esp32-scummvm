@@ -58,6 +58,7 @@
 #include "tablet_settings.h"
 #include "tablet_ui.h"
 #include "tablet_usb_console.h"
+#include "tablet_crash.h"
 
 class OSystem_esp32 : public ModularMixerBackend, public ModularGraphicsBackend, Common::EventSource {
 public:
@@ -322,6 +323,16 @@ int app_main() {
 		tablet_ui_boot_text(status); \
 	} while (0)
 
+	//A crash in the previous run: show it for 15 s (no early console on board v1.2, and a crash loop
+	//restarts too fast to attach one), before the USB console starts (it might be what crashed)
+	static char crash_report[512];
+	bool crashed=tablet_crash_take_report(crash_report, sizeof(crash_report));
+	if (crashed) {
+		ESP_LOGE(TAG, "%s", crash_report);
+		tablet_ui_boot_text(crash_report);
+		vTaskDelay(pdMS_TO_TICKS(15000));
+	}
+
 	//Board v1.2: from here on the log goes to the USB CDC-ACM port (high-speed USB). Only after
 	//the LCD init: the two LCD bounce buffers need contiguous internal RAM that TinyUSB would split.
 	BOOT_STATUS("Starting USB console...");
@@ -330,6 +341,7 @@ int app_main() {
 		ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
 		BOOT_STATUS("USB console failed: %s", esp_err_to_name(usb_ret));
 	}
+	if (crashed) ESP_LOGE(TAG, "%s", crash_report);	//again, now on the USB console
 	log_internal_heap("after LCD and USB init");
 
 	BOOT_STATUS("Mounting SD card...");
