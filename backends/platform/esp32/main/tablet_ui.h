@@ -22,7 +22,7 @@ bool tablet_ui_active(void);
 bool tablet_ui_touch(int cnt, const uint16_t *x, const uint16_t *y);
 
 /* Boot status screen: draws the text (lines separated by '\n', centered) on a dark background and
- * shows it. Needs tablet_ui_init() and tablet_lcd_init(); only before the menu is used. */
+ * shows it (also inside the menu, for the USB storage mode). Needs tablet_ui_init() and tablet_lcd_init(). */
 void tablet_ui_boot_text(const char *text);
 
 #ifdef __cplusplus

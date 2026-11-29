@@ -34,6 +34,9 @@
 
 #define TAG "EspMixerManager"
 
+//audio task, suspended by scummvm_stop_tasks() (USB storage mode)
+TaskHandle_t g_esp_audio_task = NULL;
+
 void EspMixerManager::audioTaskStub(void *param) {
 	EspMixerManager *obj=(EspMixerManager*)param;
 	obj->audioTask();
@@ -93,7 +96,7 @@ void EspMixerManager::init() {
 
 	//Core 1: core 0 is busy with ScummVM and the graphics (audio overruns there). The mixer does no
 	//cache maintenance, so it does not hold off the LCD interrupts on core 1.
-	xTaskCreatePinnedToCore(audioTaskStub, "audio", 1024*16, (void*)this, 7, NULL, 1);
+	xTaskCreatePinnedToCore(audioTaskStub, "audio", 1024*16, (void*)this, 7, &g_esp_audio_task, 1);
 
 	_mixer->setReady(true);
 }

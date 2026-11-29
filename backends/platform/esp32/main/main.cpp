@@ -280,6 +280,15 @@ static void alloc_failed_hook(size_t size, uint32_t caps, const char *function_n
 	}
 }
 
+static TaskHandle_t s_main_task;
+extern TaskHandle_t g_esp_audio_task;
+
+//USB storage mode (tablet_otg.c): ScummVM must no longer touch the SD card
+void scummvm_stop_tasks(void) {
+	if (g_esp_audio_task) vTaskSuspend(g_esp_audio_task);
+	if (s_main_task) vTaskSuspend(s_main_task);
+}
+
 int app_main() {
 	heap_caps_register_failed_alloc_callback(alloc_failed_hook);
 
@@ -301,10 +310,15 @@ int app_main() {
 	esp_reset_reason_t rr=esp_reset_reason();
 	char status[192];
 	const char *last=(unsigned)rr<sizeof(reset_names)/sizeof(reset_names[0]) ? reset_names[rr] : "?";
+	ESP_LOGI(TAG, "Last reset: %s", last);
+	//boot progress only in the log; errors that stop the boot go to the display (BOOT_ERROR)
 #define BOOT_STATUS(...) do { \
-		int n_=snprintf(status, sizeof(status), "ScummVM (last reset: %s)\n\n", last); \
-		snprintf(status+n_, sizeof(status)-n_, __VA_ARGS__); \
-		ESP_LOGI(TAG, "%s", status+n_); \
+		snprintf(status, sizeof(status), __VA_ARGS__); \
+		ESP_LOGI(TAG, "%s", status); \
+	} while (0)
+#define BOOT_ERROR(...) do { \
+		snprintf(status, sizeof(status), __VA_ARGS__); \
+		ESP_LOGE(TAG, "%s", status); \
 		tablet_ui_boot_text(status); \
 	} while (0)
 
@@ -315,7 +329,6 @@ int app_main() {
 	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) {
 		ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
 		BOOT_STATUS("USB console failed: %s", esp_err_to_name(usb_ret));
-		vTaskDelay(pdMS_TO_TICKS(2000));
 	}
 	log_internal_heap("after LCD and USB init");
 
@@ -332,7 +345,7 @@ int app_main() {
 	log_internal_heap("before ScummVM");
 
 	if (!sd_ok) {
-		BOOT_STATUS("No SD card (or no FAT file system)\nScummVM needs the scummvm folder on the card");
+		BOOT_ERROR("No SD card (or no FAT file system)\nScummVM needs the scummvm folder on the card");
 		ESP_LOGE(TAG, "ScummVM needs an SD card with the scummvm folder, halted");
 		return 0;
 	}
@@ -345,7 +358,7 @@ int app_main() {
 	//The TCB must be in internal RAM (FreeRTOS checks it); the 512 KiB stack lives in PSRAM
 	StaticTask_t *taskbuf=(StaticTask_t*)heap_caps_calloc(1, sizeof(StaticTask_t), MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 	uint8_t *stackbuf=(uint8_t*)heap_caps_calloc(stack_depth, 1, MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-	xTaskCreateStaticPinnedToCore(main_task, "main", stack_depth, NULL, 2, (StackType_t*)stackbuf, taskbuf, 0);
+	s_main_task=xTaskCreateStaticPinnedToCore(main_task, "main", stack_depth, NULL, 2, (StackType_t*)stackbuf, taskbuf, 0);
 	return 0;
 }
 

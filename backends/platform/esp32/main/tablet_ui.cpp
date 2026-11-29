@@ -15,6 +15,7 @@
 #include "tablet_audio.h"
 #include "tablet_hw.h"
 #include "tablet_lcd.h"
+#include "tablet_otg.h"
 #include "tablet_settings.h"
 #include "tablet_ui.h"
 #include "ui_menu.h"
@@ -52,6 +53,7 @@ static uim_t s_m;
 static gbuffer_t s_g;
 static uint16_t *s_off;
 static int s_battery_drawn = -1;
+static bool s_otg;              /* USB storage mode: info screen, the button restarts */
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -89,26 +91,42 @@ static bool draw_battery_header(bool force)
 #endif
 }
 
-static void draw_row(int item)
+static void draw_button(int item)
 {
     int x1, y1, x2, y2;
     uim_rect(&s_m, item, &x1, &y1, &x2, &y2);
     const int fh = font_get_height(UI_FONT);
     const bool pressed = s_m.active == item && s_m.inside;
     color_t bg = pressed ? C_PRESSED : C_ROW;
-    if (item == UIM_ITEM_OFF && s_m.armed) bg = C_ARMED;
+    if (s_m.armed == item) bg = C_ARMED;
     draw_rect_fill(x1, y1, x2, y2, bg, s_g);
     draw_rect(x1, y1, x2, y2, C_BORDER, s_g);
-    if (!uim_is_slider(item)) {
-        const char *label = "";
-        switch (item) {
-        case UIM_ITEM_OFF: label = s_m.armed ? "Tap again to turn off" : "Turn off"; break;
-        case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
-        default: break;
-        }
-        text_centered((x1 + x2) / 2, y1 + (s_m.row_h - fh) / 2, C_TEXT, label);
+    const char *label = "";
+    switch (item) {
+    case UIM_ITEM_OFF: label = s_m.armed == item ? "Tap again to turn off" : "Turn off"; break;
+    case UIM_ITEM_OTG: label = s_m.armed == item ? "Tap again: USB storage" : "Enable OTG"; break;
+    case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
+    default: break;
+    }
+    text_centered((x1 + x2) / 2, y1 + (s_m.row_h - fh) / 2, C_TEXT, label);
+}
+
+static void draw_row(int item)
+{
+    if (uim_is_power(item)) {
+        /* the power row holds Turn off and Enable OTG */
+        if (s_m.has_off) draw_button(UIM_ITEM_OFF);
+        if (s_m.has_otg) draw_button(UIM_ITEM_OTG);
         return;
     }
+    if (!uim_is_slider(item)) {
+        draw_button(item);
+        return;
+    }
+    int x1, y1, x2, y2;
+    uim_rect(&s_m, item, &x1, &y1, &x2, &y2);
+    draw_rect_fill(x1, y1, x2, y2, C_ROW, s_g);
+    draw_rect(x1, y1, x2, y2, C_BORDER, s_g);
     const bool bright = item == UIM_ITEM_BRIGHT;
     const int value = bright ? s_m.bright : s_m.volume;
     const int vmin = bright ? UIM_BRIGHT_MIN : 0;
@@ -156,6 +174,7 @@ static void ui_open(void)
     int flags = 0;
     if (tablet_can_power_off()) flags |= UIM_HAS_OFF;
     if (tablet_audio_available()) flags |= UIM_HAS_AUDIO;
+    if (tablet_otg_available()) flags |= UIM_HAS_OTG;
     uim_init(&s_m, TABLET_W, TABLET_H, flags, st->brightness, st->volume,
              (uint32_t)CONFIG_TABLET_UI_TIMEOUT_S * 1000u, now_ms());
     draw_page();
@@ -208,6 +227,20 @@ static void handle(uim_action_t a)
         draw_row(a.item);
         show();
         break;
+    case UIA_OTG: {
+        s_otg = true;
+        tablet_ui_boot_text("Starting USB storage mode...");
+        esp_err_t ret = tablet_otg_enter();
+        char msg[192];
+        if (ret == ESP_OK) {
+            snprintf(msg, sizeof(msg), "USB storage mode\n\nThe SD card is a USB drive on the PC now.\n"
+                     "Eject the drive on the PC, then press the button to restart.");
+        } else {
+            snprintf(msg, sizeof(msg), "USB storage mode failed: %s\n\nPress the button to restart.", esp_err_to_name(ret));
+        }
+        tablet_ui_boot_text(msg);
+        break;
+    }
     case UIA_POWER_OFF:
         power_off();
         break;
@@ -227,13 +260,14 @@ static void ui_task(void *arg)
     while (1) {
         if (xQueueReceive(s_queue, &msg, pdMS_TO_TICKS(UI_TICK_MS)) == pdTRUE) {
             if (msg.kind == MSG_BUTTON) {
+                if (s_otg) tablet_otg_leave();     /* does not return */
                 if (s_open) ui_close();
                 else ui_open();
                 continue;
             }
-            if (s_open) handle(uim_event(&s_m, msg.phase, msg.x, msg.y, now_ms()));
+            if (s_open && !s_otg) handle(uim_event(&s_m, msg.phase, msg.x, msg.y, now_ms()));
         }
-        if (s_open) {
+        if (s_open && !s_otg) {
             handle(uim_tick(&s_m, now_ms()));
             if (s_open && draw_battery_header(false)) show();
         }
@@ -323,5 +357,7 @@ extern "C" void tablet_ui_boot_text(const char *text)
         if (!e) break;
         t = e + 1;
     }
-    tablet_lcd_present(s_off, TABLET_W, TABLET_H);
+    /* while the menu owns the display (USB storage mode) only the menu path shows pictures */
+    if (s_open) tablet_lcd_ui_present(s_off);
+    else tablet_lcd_present(s_off, TABLET_W, TABLET_H);
 }

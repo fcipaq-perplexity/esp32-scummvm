@@ -32,6 +32,7 @@ static const char *TAG = "mmc";
 #define SD_DMA_BUF_SIZE (32 * 1024)
 
 static sdmmc_card_t card;
+static bool s_card_ok;
 static blkcache_handle_t *bc;
 FATFS *fatfs;
 
@@ -103,6 +104,7 @@ bool sdcard_mount_blkcache(const char *mountpoint, int files) {
 		return false;
 	}
 	sdmmc_card_print_info(stdout, &card);
+	s_card_ok = true;
 
 	blkcache_config_t bcfg={
 		.blksize=1024*32,
@@ -144,4 +146,6 @@ bool sdcard_mount_blkcache(const char *mountpoint, int files) {
 	return true;
 }
 
-
+sdmmc_card_t *sdcard_get_card(void) {
+	return s_card_ok ? &card : NULL;
+}
