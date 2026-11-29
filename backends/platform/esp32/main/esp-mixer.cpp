@@ -83,8 +83,8 @@ void EspMixerManager::init() {
 	esp_err_t ret=tablet_audio_init(_freq);
 	if (ret!=ESP_OK) ESP_LOGW(TAG, "No audio output (%s)", esp_err_to_name(ret));
 
-	//Audio actually is quite important; let any free core take it.
-	xTaskCreatePinnedToCore(audioTaskStub, "audio", 1024*16, (void*)this, 7, NULL, tskNO_AFFINITY);
+	//Core 0 like everything else: core 1 is kept free for the LCD bounce buffer interrupts
+	xTaskCreatePinnedToCore(audioTaskStub, "audio", 1024*16, (void*)this, 7, NULL, 0);
 
 	_mixer->setReady(true);
 }

@@ -173,7 +173,9 @@ void EspGraphicsManager::init() {
 
 	int fbno=1;
 	xQueueSend(_fb_ret_q, &fbno, portMAX_DELAY);
-	xTaskCreatePinnedToCore(gfxTaskStub, "gfx", 6144, (void*)this, 6, NULL, 1);
+	//Core 0: the PPA calls esp_cache_msync() on every frame, which runs with interrupts disabled on
+	//the calling core. Core 1 is left to the LCD bounce buffer interrupts (tablet_lcd_init).
+	xTaskCreatePinnedToCore(gfxTaskStub, "gfx", 6144, (void*)this, 6, NULL, 0);
 }
 
 

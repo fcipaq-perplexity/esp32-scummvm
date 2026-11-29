@@ -218,7 +218,8 @@ esp_err_t blkcache_init(const blkcache_config_t *cfg, blkcache_handle_t **ret_ha
 	b->req_sema=xSemaphoreCreateBinary();
 	b->done_sema=xSemaphoreCreateBinary();
 	memcpy(&b->cfg, cfg, sizeof(blkcache_config_t));
-	xTaskCreate(blkcache_task, "blkcache", 4096, b, 2, NULL);
+	//core 0: SD reads end in esp_cache_msync() (interrupts off), core 1 is kept for the LCD interrupts
+	xTaskCreatePinnedToCore(blkcache_task, "blkcache", 4096, b, 2, NULL, 0);
 	*ret_handle=(blkcache_handle_t*)b;
 	return ESP_OK;
 err:

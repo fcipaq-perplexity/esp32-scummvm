@@ -388,7 +388,12 @@ esp_err_t tablet_lcd_init(void)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     ESP_RETURN_ON_ERROR(s_init_ret, TAG, "LCD init failed");
 
-    ppa_client_config_t ppa_cfg = { .oper_type = PPA_OPERATION_SRM };
+    /* Short PPA bursts leave PSRAM bandwidth to the cache line fills of the LCD bounce buffer
+     * interrupt (the default is 128 bytes) */
+    ppa_client_config_t ppa_cfg = {
+        .oper_type = PPA_OPERATION_SRM,
+        .data_burst_length = PPA_DATA_BURST_LENGTH_32,
+    };
     ESP_RETURN_ON_ERROR(ppa_register_client(&ppa_cfg, &s_ppa), TAG, "register PPA client failed");
     return ESP_OK;
 }
