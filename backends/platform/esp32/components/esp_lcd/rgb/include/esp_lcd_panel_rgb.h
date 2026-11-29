@@ -293,6 +293,9 @@ typedef struct {
     uint32_t cpu_fills;         /*!< refills done by the CPU although the DMA refill is enabled */
     uint32_t frames;            /*!< frames (restarts at VSYNC) since the last reset */
     uint32_t bad_frames;        /*!< frames with another number of refill interrupts than expected (visible glitch) */
+    uint32_t bad_min;           /*!< lowest refill interrupt count seen in a bad frame */
+    uint32_t bad_max;           /*!< highest refill interrupt count seen in a bad frame */
+    uint32_t expected;          /*!< expected refill interrupts per frame */
 } esp_lcd_rgb_bb_stats_t;
 
 /**

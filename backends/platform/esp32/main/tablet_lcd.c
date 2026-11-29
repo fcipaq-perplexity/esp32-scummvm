@@ -379,10 +379,16 @@ static void bb_stats_task(void *arg)
         if (esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, false) != ESP_OK) continue;
         if (st.bad_frames || st.long_fill || st.cpu_fills || ++quiet >= 5) {
             esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, true);
-            ESP_LOGI(TAG, "frames %u, bad %u | bounce refills %u, max fill %u us (budget %u us), max interval %u us, long %u, cpu %u",
-                     (unsigned)st.frames, (unsigned)st.bad_frames, (unsigned)st.fills, (unsigned)st.max_fill_us,
-                     (unsigned)st.budget_us, (unsigned)st.max_interval_us, (unsigned)st.long_fill,
-                     (unsigned)st.cpu_fills);
+            if (st.bad_frames) {
+                ESP_LOGI(TAG, "frames %u, bad %u (refills %u..%u, expected %u) | max fill %u us (budget %u us), max interval %u us, long %u",
+                         (unsigned)st.frames, (unsigned)st.bad_frames, (unsigned)st.bad_min, (unsigned)st.bad_max,
+                         (unsigned)st.expected, (unsigned)st.max_fill_us, (unsigned)st.budget_us,
+                         (unsigned)st.max_interval_us, (unsigned)st.long_fill);
+            } else {
+                ESP_LOGI(TAG, "frames %u, bad 0 | max fill %u us (budget %u us), max interval %u us, long %u",
+                         (unsigned)st.frames, (unsigned)st.max_fill_us, (unsigned)st.budget_us,
+                         (unsigned)st.max_interval_us, (unsigned)st.long_fill);
+            }
             quiet = 0;
         }
     }

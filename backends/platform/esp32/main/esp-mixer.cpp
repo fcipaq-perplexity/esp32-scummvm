@@ -42,22 +42,30 @@ void EspMixerManager::audioTaskStub(void *param) {
 void EspMixerManager::audioTask() {
 	byte *buf=(byte*)heap_caps_calloc(_bufSize, 1, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 	int64_t frame_time_us=((int64_t)(_bufSize/4)*1000000ULL)/(int64_t)_freq;
+	int64_t warn_time=0;
+	int overruns=0;
 	while(1) {
-		int skip=0;
 		if (!_audioSuspended) {
 			int64_t t=esp_timer_get_time();
 			_mixer->mixCallback(buf, _bufSize);
-			t=esp_timer_get_time()-t;
+			int64_t now=esp_timer_get_time();
+			t=now-t;
 			if (t > frame_time_us) {
-				ESP_LOGW(TAG, "Audio frame calc overrun: took %d us to calc %d us worth of audio", (int)t, (int)frame_time_us);
-				skip=1;
+				//The block is still played (dropping it would add a second gap). Warn at most every 5 s.
+				overruns++;
+				if (now-warn_time>5000000) {
+					ESP_LOGW(TAG, "Audio frame calc overrun: took %d us to calc %d us worth of audio (%d overruns in the last 5 s)",
+						(int)t, (int)frame_time_us, overruns);
+					warn_time=now;
+					overruns=0;
+				}
 			}
 		} else {
 			memset(buf, 0, _bufSize);
 		}
 		if (tablet_audio_available()) {
 			//Blocks until the I2S DMA takes the samples; this paces the loop
-			if (!skip) tablet_audio_write(buf, _bufSize);
+			tablet_audio_write(buf, _bufSize);
 		} else {
 			//No audio output on this board: keep the mixer running in real time
 			vTaskDelay(pdMS_TO_TICKS(frame_time_us/1000));

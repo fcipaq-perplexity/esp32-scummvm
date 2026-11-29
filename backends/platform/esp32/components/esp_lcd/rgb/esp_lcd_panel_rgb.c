@@ -66,6 +66,7 @@ static DRAM_ATTR struct {
     uint32_t cpu_fills;         /* refills done by the CPU although the DMA refill is enabled */
     uint32_t frames;            /* frame restarts */
     uint32_t bad_frames;        /* frames with another number of refill interrupts than expected */
+    uint32_t bad_min, bad_max;  /* lowest and highest refill count seen in a bad frame */
     uint32_t dma_start;         /* cycle count when the running DMA refill was started */
 } s_bb_stats;
 #include "esp_rom_sys.h"
@@ -1361,6 +1362,9 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
     if (panel->bb_size) {
         s_bb_stats.frames++;
         if (panel->bb_eof_count != panel->expect_eof_count) {
+            uint32_t c = (uint32_t)panel->bb_eof_count;
+            if (!s_bb_stats.bad_frames || c < s_bb_stats.bad_min) s_bb_stats.bad_min = c;
+            if (!s_bb_stats.bad_frames || c > s_bb_stats.bad_max) s_bb_stats.bad_max = c;
             s_bb_stats.bad_frames++;
         }
     }
@@ -1628,6 +1632,9 @@ esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_r
     stats->cpu_fills = s_bb_stats.cpu_fills;
     stats->frames = s_bb_stats.frames;
     stats->bad_frames = s_bb_stats.bad_frames;
+    stats->bad_min = s_bb_stats.bad_min;
+    stats->bad_max = s_bb_stats.bad_max;
+    stats->expected = rgb_panel->expect_eof_count;
     if (reset) {
         s_bb_stats.cpu_fills = 0;
         s_bb_stats.frames = 0;

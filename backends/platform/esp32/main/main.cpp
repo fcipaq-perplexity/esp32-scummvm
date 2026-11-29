@@ -116,7 +116,9 @@ void OSystem_esp32::initBackend() {
 	EspGraphicsManager *gfx = new EspGraphicsManager();
 	_graphicsManager = gfx;
 	gfx->init();
-	_mixerManager = new EspMixerManager(44100, 2048);
+	//22050 Hz: half the mixing work of 44.1 kHz (the mixer overran its time on the busy cores);
+	//most games produce 11..22 kHz audio anyway. 2048 bytes = 512 stereo frames = 23 ms.
+	_mixerManager = new EspMixerManager(22050, 2048);
 	_mixerManager->init();
 
 	ConfMan.registerDefault("extrapath", Common::Path("/sdcard/scummvm/extras/"));
