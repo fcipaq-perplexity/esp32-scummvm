@@ -34,6 +34,7 @@ esp_err_t tablet_otg_enter(void)
      * mounted but is no longer used; the board restarts after the USB storage mode. */
     vTaskDelay(pdMS_TO_TICKS(300));
 
+    /* normally installed at boot with the USB console (tablet_usb_console.c) */
     tinyusb_msc_driver_config_t drv = { 0 };
     drv.user_flags.auto_mount_off = 1;      /* never mount the card for the app on (dis)connect */
     esp_err_t ret = tinyusb_msc_install_driver(&drv);

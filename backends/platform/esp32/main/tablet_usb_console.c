@@ -12,6 +12,9 @@
 #include "tinyusb_default_config.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
+#if CONFIG_TINYUSB_MSC_ENABLED
+#include "tinyusb_msc.h"
+#endif
 
 static const char *TAG = "usb_console";
 
@@ -28,6 +31,14 @@ esp_err_t tablet_usb_console_init(void)
     ESP_RETURN_ON_ERROR(tinyusb_driver_install(&cfg), TAG, "TinyUSB install failed");
     tinyusb_config_cdcacm_t acm = { .cdc_port = TINYUSB_CDC_ACM_0 };
     ESP_RETURN_ON_ERROR(tinyusb_cdcacm_init(&acm), TAG, "CDC-ACM init failed");
+#if CONFIG_TINYUSB_MSC_ENABLED
+    /* The MSC class is part of the USB device from the start: its driver must exist before a host
+     * enumerates (a host connected before "Enable OTG" crashed the board). No storage yet: the
+     * USB storage mode (tablet_otg.c) adds the SD card. Never mount it for the app by itself. */
+    tinyusb_msc_driver_config_t msc = { 0 };
+    msc.user_flags.auto_mount_off = 1;
+    ESP_RETURN_ON_ERROR(tinyusb_msc_install_driver(&msc), TAG, "MSC driver install failed");
+#endif
     ESP_LOGI(TAG, "Console moves to USB CDC-ACM (high-speed port)");
     ESP_RETURN_ON_ERROR(tinyusb_console_init(TINYUSB_CDC_ACM_0), TAG, "console redirect failed");
     /* tinyusb_console_init() reopened the streams of this task; tasks created later take theirs
