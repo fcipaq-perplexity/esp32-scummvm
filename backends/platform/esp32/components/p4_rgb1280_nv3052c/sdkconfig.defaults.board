@@ -13,7 +13,7 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # RGB driver of components/esp_lcd: the ISR fills the bounce buffers, keep it in IRAM.
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
-# 4 bounce buffers of 14400 px (board_devices.yaml), refilled by the CPU
-CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM=4
+# 8 bounce buffers of 7200 px (board_devices.yaml), refilled by the CPU
+CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM=8
 CONFIG_LCD_RGB_SPLIT_FRAME=y
 CONFIG_LCD_RGB_SPLIT_FIFO_OFFSET=110

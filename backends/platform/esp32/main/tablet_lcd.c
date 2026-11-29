@@ -377,11 +377,11 @@ static void bb_stats_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(2000));
         esp_lcd_rgb_bb_stats_t st;
         if (esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, false) != ESP_OK) continue;
-        if (st.late_interval || st.long_fill || st.cpu_fills || ++quiet >= 5) {
+        if (st.bad_frames || st.long_fill || st.cpu_fills || ++quiet >= 5) {
             esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, true);
-            ESP_LOGI(TAG, "bounce refills: %u, max fill %u us, max interval %u us (budget %u us), late %u, long %u, cpu %u",
-                     (unsigned)st.fills, (unsigned)st.max_fill_us, (unsigned)st.max_interval_us,
-                     (unsigned)st.budget_us, (unsigned)st.late_interval, (unsigned)st.long_fill,
+            ESP_LOGI(TAG, "frames %u, bad %u | bounce refills %u, max fill %u us (budget %u us), max interval %u us, long %u, cpu %u",
+                     (unsigned)st.frames, (unsigned)st.bad_frames, (unsigned)st.fills, (unsigned)st.max_fill_us,
+                     (unsigned)st.budget_us, (unsigned)st.max_interval_us, (unsigned)st.long_fill,
                      (unsigned)st.cpu_fills);
             quiet = 0;
         }

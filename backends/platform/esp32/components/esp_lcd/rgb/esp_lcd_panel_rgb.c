@@ -64,6 +64,8 @@ static DRAM_ATTR struct {
     uint32_t budget;            /* one bounce buffer time, cycles */
     uint32_t deadline;          /* time a refill may take: (number of bounce buffers - 1) x budget */
     uint32_t cpu_fills;         /* refills done by the CPU although the DMA refill is enabled */
+    uint32_t frames;            /* frame restarts */
+    uint32_t bad_frames;        /* frames with another number of refill interrupts than expected */
     uint32_t dma_start;         /* cycle count when the running DMA refill was started */
 } s_bb_stats;
 #include "esp_rom_sys.h"
@@ -444,7 +446,9 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
     lcd_ll_fifo_reset(hal->dev);
     lcd_ll_reset(hal->dev);
     // install interrupt service, (LCD peripheral shares the interrupt source with Camera by different mask)
-    int isr_flags = LCD_RGB_INTR_ALLOC_FLAGS | ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LOWMED;
+    // Level 3 (like the VSYNC timer): the VSYNC_END of the split frame must be handled within a
+    // line or two, so it has to preempt a bounce buffer refill running in the GDMA EOF ISR (level 1)
+    int isr_flags = LCD_RGB_INTR_ALLOC_FLAGS | ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LEVEL3;
     ret = esp_intr_alloc_intrstatus(soc_lcd_rgb_signals[panel_id].irq_id, isr_flags,
                                     (uint32_t)lcd_ll_get_interrupt_status_reg(hal->dev),
                                     LCD_LL_EVENT_RGB, rgb_lcd_default_isr_handler, rgb_panel, &rgb_panel->intr);
@@ -1354,6 +1358,12 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
 {
     int bb_size_px = panel->bb_size / (panel->fb_bits_per_pixel / 8);
     bool do_restart = false;
+    if (panel->bb_size) {
+        s_bb_stats.frames++;
+        if (panel->bb_eof_count != panel->expect_eof_count) {
+            s_bb_stats.bad_frames++;
+        }
+    }
 #if CONFIG_LCD_RGB_RESTART_IN_VSYNC
     do_restart = true;
     portENTER_CRITICAL_ISR(&panel->spinlock);
@@ -1616,8 +1626,12 @@ esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_r
     stats->late_interval = s_bb_stats.late_interval;
     stats->long_fill = s_bb_stats.long_fill;
     stats->cpu_fills = s_bb_stats.cpu_fills;
+    stats->frames = s_bb_stats.frames;
+    stats->bad_frames = s_bb_stats.bad_frames;
     if (reset) {
         s_bb_stats.cpu_fills = 0;
+        s_bb_stats.frames = 0;
+        s_bb_stats.bad_frames = 0;
         s_bb_stats.max_interval = 0;
         s_bb_stats.max_fill = 0;
         s_bb_stats.fills = 0;

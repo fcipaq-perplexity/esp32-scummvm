@@ -72,11 +72,11 @@ devices:
         in_color_format: LCD_COLOR_FMT_RGB565
         out_color_format: LCD_COLOR_FMT_RGB565
         num_fbs: 2
-        # Bounce buffers are required: the frame is fed to the LCD from them. 4 buffers of 14400 px
-        # (20 lines, CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM=4 in sdkconfig.defaults.board): same RAM as
-        # 2 x 28800, but a refill may take 3 buffer times instead of 1 (the CPU copy gets slow
-        # under load). 2 x 14400 flickers, 2 x 28800 works but flickers under load.
-        bounce_buffer_size_px: 14400
+        # Bounce buffers are required: the frame is fed to the LCD from them. 8 buffers of 7200 px
+        # (10 lines, CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM=8 in sdkconfig.defaults.board): same RAM as
+        # 2 x 28800, but a refill may take 7 buffer times instead of 1 (the CPU copy gets slow
+        # under load) and each copy is short. 2 x 14400 and 2 x 28800 flicker.
+        bounce_buffer_size_px: 7200
         dma_burst_size: 64
         hsync_gpio_num: -1
         vsync_gpio_num: -1

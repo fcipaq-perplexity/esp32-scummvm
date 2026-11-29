@@ -291,6 +291,8 @@ typedef struct {
     uint32_t late_interval;     /*!< refill interrupts later than 1.25 x budget */
     uint32_t long_fill;         /*!< refills that took longer than half the budget */
     uint32_t cpu_fills;         /*!< refills done by the CPU although the DMA refill is enabled */
+    uint32_t frames;            /*!< frames (restarts at VSYNC) since the last reset */
+    uint32_t bad_frames;        /*!< frames with another number of refill interrupts than expected (visible glitch) */
 } esp_lcd_rgb_bb_stats_t;
 
 /**

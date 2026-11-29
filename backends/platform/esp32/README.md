@@ -42,7 +42,7 @@ in the repository root; after a failed or old configure run `make distclean` the
 `build_<board>` directory. Building takes a while as a lot of ScummVM code is compiled and linked in (the binary is
 more than 10 MiB, flash must be 16 MiB).
 
-The panel needs the LCD bounce buffers (4 x `bounce_buffer_size_px: 14400` in the board's
+The panel needs the LCD bounce buffers (8 x `bounce_buffer_size_px: 7200` in the board's
 `board_devices.yaml`); see `components/p4_rgb1280_nv3052c_v1_2/README.md`.
 
 Preparing the SD card

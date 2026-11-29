@@ -83,8 +83,9 @@ void EspMixerManager::init() {
 	esp_err_t ret=tablet_audio_init(_freq);
 	if (ret!=ESP_OK) ESP_LOGW(TAG, "No audio output (%s)", esp_err_to_name(ret));
 
-	//Core 0 like everything else: core 1 is kept free for the LCD bounce buffer interrupts
-	xTaskCreatePinnedToCore(audioTaskStub, "audio", 1024*16, (void*)this, 7, NULL, 0);
+	//Core 1: core 0 is busy with ScummVM and the graphics (audio overruns there). The mixer does no
+	//cache maintenance, so it does not hold off the LCD interrupts on core 1.
+	xTaskCreatePinnedToCore(audioTaskStub, "audio", 1024*16, (void*)this, 7, NULL, 1);
 
 	_mixer->setReady(true);
 }

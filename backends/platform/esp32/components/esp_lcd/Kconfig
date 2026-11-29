@@ -22,7 +22,7 @@ menu "ESP-Driver:LCD Controller Configurations"
 
         config LCD_RGB_BOUNCE_BUFFER_NUM
             int "Number of bounce buffers"
-            range 2 4
+            range 2 8
             default 2
             help
                 The LCD DMA cycles through this many bounce buffers. While one is refilled, the
