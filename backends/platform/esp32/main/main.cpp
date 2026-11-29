@@ -282,9 +282,6 @@ int app_main() {
 
 	//Keep the board powered after the power button is released
 	tablet_power_hold();
-	//Board v1.2: from here on the log goes to the USB CDC-ACM port (high-speed USB)
-	esp_err_t usb_ret=tablet_usb_console_init();
-	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
 
 	esp_err_t ret=tablet_lcd_init();
 	if (ret!=ESP_OK) {
@@ -292,7 +289,11 @@ int app_main() {
 		return 0;
 	}
 
-	log_internal_heap("after LCD init");
+	//Board v1.2: from here on the log goes to the USB CDC-ACM port (high-speed USB). Only after
+	//the LCD init: the two LCD bounce buffers need contiguous internal RAM that TinyUSB would split.
+	esp_err_t usb_ret=tablet_usb_console_init();
+	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
+	log_internal_heap("after LCD and USB init");
 	bool sd_ok=sdcard_mount_blkcache("/sdcard", 15);
 	if (sd_ok) tablet_settings_load();
 	tablet_settings_apply();		//backlight on
