@@ -6,5 +6,6 @@ build
 components/gen_bmgr_codes
 components/scummvm/src
 components/scummvm/tmp
-build_*
+build_*/
+!build_board.sh
 sdkconfig.p4_*
