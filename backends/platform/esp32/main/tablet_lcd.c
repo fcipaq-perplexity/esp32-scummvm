@@ -367,6 +367,26 @@ static esp_err_t lcd_init_impl(void)
 #endif
 }
 
+/* Logs the bounce buffer refill statistics of the RGB driver: every 2 s if a refill interrupt
+ * came late or a refill took long, otherwise every 10 s. Diagnostic for LCD FIFO underruns. */
+static void bb_stats_task(void *arg)
+{
+    (void)arg;
+    int quiet = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        esp_lcd_rgb_bb_stats_t st;
+        if (esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, false) != ESP_OK) continue;
+        if (st.late_interval || st.long_fill || ++quiet >= 5) {
+            esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, true);
+            ESP_LOGI(TAG, "bounce refills: %u, max fill %u us, max interval %u us (budget %u us), late %u, long %u",
+                     (unsigned)st.fills, (unsigned)st.max_fill_us, (unsigned)st.max_interval_us,
+                     (unsigned)st.budget_us, (unsigned)st.late_interval, (unsigned)st.long_fill);
+            quiet = 0;
+        }
+    }
+}
+
 static void lcd_init_task(void *arg)
 {
     s_init_ret = lcd_init_impl();
@@ -390,6 +410,8 @@ esp_err_t tablet_lcd_init(void)
 
     /* Short PPA bursts leave PSRAM bandwidth to the cache line fills of the LCD bounce buffer
      * interrupt (the default is 128 bytes) */
+    xTaskCreatePinnedToCore(bb_stats_task, "lcd_stats", 3072, NULL, 1, NULL, 0);
+
     ppa_client_config_t ppa_cfg = {
         .oper_type = PPA_OPERATION_SRM,
         .data_burst_length = PPA_DATA_BURST_LENGTH_32,

@@ -19,9 +19,8 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
 
-# Console on UART0 (TX GPIO 37, RX GPIO 38, 115200 baud), the IDF default
-CONFIG_ESP_CONSOLE_UART_DEFAULT=y
-# no secondary console (IDF default would mirror the app log to USB Serial/JTAG)
+# Console on the USB Serial/JTAG port of the P4 (CDC-ACM on the PC), no secondary console
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # RGB driver of components/esp_lcd: bounce buffers filled by the ISR, which must stay in IRAM,

@@ -49,6 +49,19 @@
 #include "hal/color_hal.h"
 #include "rgb_lcd_rotation_sw.h"
 #include "esp_private/sleep_retention.h"
+#include "esp_cpu.h"
+#include "esp_private/esp_clk.h"
+
+/* Bounce buffer refill statistics (ScummVM tablet port, see esp_lcd_rgb_panel_get_bb_stats) */
+static DRAM_ATTR struct {
+    uint32_t last_eof;          /* cycle count at the previous EOF ISR entry */
+    uint32_t max_interval;      /* longest time between two EOF ISR entries, cycles */
+    uint32_t max_fill;          /* longest refill (memcpy) in the EOF ISR, cycles */
+    uint32_t fills;
+    uint32_t late_interval;     /* EOF ISR entries later than 1.25 bounce buffer times */
+    uint32_t long_fill;         /* refills longer than half a bounce buffer time */
+    uint32_t budget;            /* one bounce buffer time, cycles */
+} s_bb_stats;
 #include "esp_rom_sys.h"
 #include "driver/gptimer.h"
 
@@ -987,7 +1000,22 @@ static IRAM_ATTR bool lcd_rgb_panel_eof_handler(gdma_channel_handle_t dma_chan, 
         int bb = rgb_panel->bb_eof_count % RGB_LCD_PANEL_BOUNCE_BUF_NUM;
         rgb_panel->bb_eof_count++;
         portEXIT_CRITICAL_ISR(&rgb_panel->spinlock);
+        uint32_t t0 = esp_cpu_get_cycle_count();
         need_yield = lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[bb]);
+        uint32_t t1 = esp_cpu_get_cycle_count();
+        uint32_t fill = t1 - t0;
+        if (s_bb_stats.last_eof) {
+            uint32_t interval = t0 - s_bb_stats.last_eof;
+            /* the first EOF after a frame restart follows the VSYNC phase: not a refill interval */
+            if (rgb_panel->bb_eof_count > 1) {
+                if (interval > s_bb_stats.max_interval) s_bb_stats.max_interval = interval;
+                if (s_bb_stats.budget && interval > s_bb_stats.budget + s_bb_stats.budget / 4) s_bb_stats.late_interval++;
+            }
+        }
+        s_bb_stats.last_eof = t0;
+        if (fill > s_bb_stats.max_fill) s_bb_stats.max_fill = fill;
+        if (s_bb_stats.budget && fill > s_bb_stats.budget / 2) s_bb_stats.long_fill++;
+        s_bb_stats.fills++;
     } else {
         // if not bounce buffer, the DMA EOF event means the end of a frame has been sent out to the LCD controller
         if (rgb_panel->on_frame_buf_complete) {
@@ -1376,3 +1404,31 @@ static void rgb_lcd_override_default_log_level(void)
     esp_log_level_set(TAG, ESP_LOG_VERBOSE);
 }
 #endif
+
+esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_rgb_bb_stats_t *stats, bool reset)
+{
+    ESP_RETURN_ON_FALSE(panel && stats, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
+    esp_rgb_panel_t *rgb_panel = __containerof(panel, esp_rgb_panel_t, base);
+    const uint32_t mhz = (uint32_t)(esp_clk_cpu_freq() / 1000000);
+    if (!s_bb_stats.budget && rgb_panel->bb_size && rgb_panel->timings.pclk_hz) {
+        /* one bounce buffer = bb lines of (h_res + horizontal porches) pixel clocks */
+        uint64_t lines = rgb_panel->bb_size / (rgb_panel->fb_bits_per_pixel / 8) / rgb_panel->timings.h_res;
+        uint64_t line_clk = rgb_panel->timings.h_res + rgb_panel->timings.hsync_pulse_width +
+                            rgb_panel->timings.hsync_back_porch + rgb_panel->timings.hsync_front_porch;
+        s_bb_stats.budget = (uint32_t)(lines * line_clk * esp_clk_cpu_freq() / rgb_panel->timings.pclk_hz);
+    }
+    stats->budget_us = s_bb_stats.budget / mhz;
+    stats->max_interval_us = s_bb_stats.max_interval / mhz;
+    stats->max_fill_us = s_bb_stats.max_fill / mhz;
+    stats->fills = s_bb_stats.fills;
+    stats->late_interval = s_bb_stats.late_interval;
+    stats->long_fill = s_bb_stats.long_fill;
+    if (reset) {
+        s_bb_stats.max_interval = 0;
+        s_bb_stats.max_fill = 0;
+        s_bb_stats.fills = 0;
+        s_bb_stats.late_interval = 0;
+        s_bb_stats.long_fill = 0;
+    }
+    return ESP_OK;
+}

@@ -280,6 +280,23 @@ void *esp_lcd_rgb_alloc_draw_buffer(esp_lcd_panel_handle_t panel, size_t size, u
  */
 esp_err_t esp_lcd_rgb_panel_set_yuv_conversion(esp_lcd_panel_handle_t panel, const esp_lcd_color_conv_yuv_config_t *config);
 
+/**
+ * @brief Bounce buffer refill statistics (ScummVM tablet port addition)
+ */
+typedef struct {
+    uint32_t budget_us;         /*!< time the LCD needs to send one bounce buffer */
+    uint32_t max_interval_us;   /*!< longest time between two refill interrupts (should be about budget_us) */
+    uint32_t max_fill_us;       /*!< longest refill (copy from the framebuffer) */
+    uint32_t fills;             /*!< refills since the last reset */
+    uint32_t late_interval;     /*!< refill interrupts later than 1.25 x budget */
+    uint32_t long_fill;         /*!< refills that took longer than half the budget */
+} esp_lcd_rgb_bb_stats_t;
+
+/**
+ * @brief Read (and optionally reset) the bounce buffer refill statistics
+ */
+esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_rgb_bb_stats_t *stats, bool reset);
+
 #endif // SOC_LCD_RGB_SUPPORTED
 
 #ifdef __cplusplus
