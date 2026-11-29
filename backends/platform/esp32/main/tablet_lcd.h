@@ -9,6 +9,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -28,10 +29,12 @@ esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h);
 
 /* Where a w x h picture ends up on the landscape screen (same rule as tablet_lcd_present) */
 void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh);
+/* Same rule for a dw x dh target */
+void tablet_lcd_fit(int w, int h, int dw, int dh, int *ox, int *oy, int *ow, int *oh);
 
-/* Scales a w x h RGB565 picture like tablet_lcd_present into a TABLET_W x TABLET_H RGB565
- * buffer (not rotated; dst must be 128-byte aligned, borders are filled black). */
-esp_err_t tablet_lcd_scale_to_screen(const uint16_t *src, int w, int h, uint16_t *dst);
+/* Scales a w x h RGB565 picture to fit a dw x dh RGB565 buffer (not rotated, aspect kept,
+ * borders black). dst must be 128-byte aligned and dst_size (bytes) a multiple of 128. */
+esp_err_t tablet_lcd_scale_to(const uint16_t *src, int w, int h, uint16_t *dst, int dw, int dh, size_t dst_size);
 
 /* On-board menu session: begin, present full TABLET_W x TABLET_H RGB565 pictures, end (the game
  * picture comes back). */

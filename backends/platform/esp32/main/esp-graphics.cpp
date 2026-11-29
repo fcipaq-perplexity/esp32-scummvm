@@ -44,9 +44,12 @@
 
 #define TAG "EspGraphics"
 
-//The panel is 720x1280; everything here is landscape, tablet_lcd rotates it.
-#define SCREEN_WIDTH    TABLET_W
-#define SCREEN_HEIGHT   TABLET_H
+//The panel is 720x1280; everything here is landscape, tablet_lcd rotates it. The GUI overlay has
+//its own (smaller) size, the PPA stretches it to the screen (CONFIG_TABLET_GUI_RES).
+#define SCREEN_WIDTH    CONFIG_TABLET_GUI_W
+#define SCREEN_HEIGHT   CONFIG_TABLET_GUI_H
+//PPA output buffers must be a multiple of the 128 byte cache line
+#define OVERLAY_BYTES   ((SCREEN_WIDTH*SCREEN_HEIGHT*2+127)&~127)
 
 extern const uint8_t loading_png_start[] asm("_binary_loading_png_start");
 extern const uint8_t loading_png_end[] asm("_binary_loading_png_end");
@@ -141,8 +144,9 @@ void EspGraphicsManager::gfxTask() {
 
 
 void EspGraphicsManager::init() {
-	//The overlay goes straight to the PPA; keep it cache line aligned for tablet_lcd_scale_to_screen
-	void *ovl=heap_caps_aligned_calloc(128, SCREEN_WIDTH*SCREEN_HEIGHT, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+	//The overlay goes through the PPA (as input, and as output of tablet_lcd_scale_to): cache line aligned
+	void *ovl=heap_caps_aligned_calloc(128, 1, OVERLAY_BYTES, MALLOC_CAP_SPIRAM);
+	ESP_LOGI(TAG, "GUI overlay %dx%d, stretched to %dx%d", SCREEN_WIDTH, SCREEN_HEIGHT, TABLET_W, TABLET_H);
 	assert(ovl);
 	_overlay.init(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH*sizeof(uint16_t), ovl, getOverlayFormat());
 
@@ -312,8 +316,8 @@ void EspGraphicsManager::clearOverlay() {
 	//The overlay starts out as the current game picture, scaled like on screen
 	if (_surf[_cur_fb].w>0 && _surf[_cur_fb].h>0) {
 		const uint16_t *pic=toRgb565(_cur_fb, _clearBuf, _clearBufSize, false);
-		if (pic && tablet_lcd_scale_to_screen(pic, _surf[_cur_fb].w, _surf[_cur_fb].h,
-				(uint16_t*)_overlay.getPixels())==ESP_OK) return;
+		if (pic && tablet_lcd_scale_to(pic, _surf[_cur_fb].w, _surf[_cur_fb].h,
+				(uint16_t*)_overlay.getPixels(), SCREEN_WIDTH, SCREEN_HEIGHT, OVERLAY_BYTES)==ESP_OK) return;
 	}
 	memset(_overlay.getPixels(), 0, SCREEN_WIDTH*SCREEN_HEIGHT*sizeof(uint16_t));
 }
@@ -322,17 +326,18 @@ int EspGraphicsManager::getTouch(Common::Point &pos) {
 	uint16_t x[3], y[3];
 	int num=tablet_touch_get(x, y, 3);
 	if (num!=0) {
-		if (_overlayVisible || _width==0 || _height==0) {
-			pos.x=x[0];
-			pos.y=y[0];
-		} else {
-			int ox, oy, ow, oh;
-			tablet_lcd_viewport(_width, _height, &ox, &oy, &ow, &oh);
-			int gx=((int)x[0]-ox)*(int)_width/ow;
-			int gy=((int)y[0]-oy)*(int)_height/oh;
-			pos.x=CLIP(gx, 0, (int)_width-1);
-			pos.y=CLIP(gy, 0, (int)_height-1);
+		//touch is in screen (1280x720) coordinates: map it back into the overlay or the game
+		int w=_width, h=_height;
+		if (_overlayVisible || w==0 || h==0) {
+			w=SCREEN_WIDTH;
+			h=SCREEN_HEIGHT;
 		}
+		int ox, oy, ow, oh;
+		tablet_lcd_viewport(w, h, &ox, &oy, &ow, &oh);
+		int gx=((int)x[0]-ox)*w/ow;
+		int gy=((int)y[0]-oy)*h/oh;
+		pos.x=CLIP(gx, 0, w-1);
+		pos.y=CLIP(gy, 0, h-1);
 	}
 	return num;
 }

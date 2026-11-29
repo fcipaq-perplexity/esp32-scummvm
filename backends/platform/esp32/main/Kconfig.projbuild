@@ -8,6 +8,34 @@ menu "ScummVM tablet"
             90 degrees counter-clockwise into the panel. Enable this to turn it the other way round
             (upside down landscape). Touch coordinates follow automatically.
 
+    choice TABLET_GUI_RES
+        prompt "Resolution of the ScummVM GUI (launcher, options, in-game menus)"
+        default TABLET_GUI_640X360
+        help
+            The GUI overlay is rendered at this size and the PPA stretches it to the 1280x720
+            screen. Smaller means less PSRAM traffic for every GUI update. Below 400 lines ScummVM
+            uses its low-res layout (small fonts, compact dialogs). Games are not affected.
+
+        config TABLET_GUI_640X360
+            bool "640x360 (x2, low-res layout)"
+        config TABLET_GUI_853X480
+            bool "853x480 (x1.5, normal layout)"
+        config TABLET_GUI_1280X720
+            bool "1280x720 (native)"
+    endchoice
+
+    config TABLET_GUI_W
+        int
+        default 640 if TABLET_GUI_640X360
+        default 853 if TABLET_GUI_853X480
+        default 1280
+
+    config TABLET_GUI_H
+        int
+        default 360 if TABLET_GUI_640X360
+        default 480 if TABLET_GUI_853X480
+        default 720
+
     config TABLET_UI_TIMEOUT_S
         int "Close the menu after this many seconds without touch (0 = never)"
         default 30

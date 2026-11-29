@@ -101,24 +101,29 @@ static void flip(void)
     s_back ^= 1;
 }
 
-void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh)
+void tablet_lcd_fit(int w, int h, int dw, int dh, int *ox, int *oy, int *ow, int *oh)
 {
     if (w <= 0 || h <= 0) {
-        *ox = *oy = 0; *ow = TABLET_W; *oh = TABLET_H;
+        *ox = *oy = 0; *ow = dw; *oh = dh;
         return;
     }
     /* The PPA scales in steps of 1/16 */
-    int s16 = TABLET_W * 16 / w;
-    if (TABLET_H * 16 / h < s16) {
-        s16 = TABLET_H * 16 / h;
+    int s16 = dw * 16 / w;
+    if (dh * 16 / h < s16) {
+        s16 = dh * 16 / h;
     }
     if (s16 < 1) {
         s16 = 1;
     }
     *ow = w * s16 / 16;
     *oh = h * s16 / 16;
-    *ox = (TABLET_W - *ow) / 2;
-    *oy = (TABLET_H - *oh) / 2;
+    *ox = (dw - *ow) / 2;
+    *oy = (dh - *oh) / 2;
+}
+
+void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh)
+{
+    tablet_lcd_fit(w, h, TABLET_W, TABLET_H, ox, oy, ow, oh);
 }
 
 /* PPA: src (w x h, landscape) scaled by s16/16 into the panel framebuffer fb, rotated */
@@ -191,16 +196,15 @@ esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h)
     return ret;
 }
 
-esp_err_t tablet_lcd_scale_to_screen(const uint16_t *src, int w, int h, uint16_t *dst)
+esp_err_t tablet_lcd_scale_to(const uint16_t *src, int w, int h, uint16_t *dst, int dw, int dh, size_t dst_size)
 {
     if (!s_ppa || !src || !dst) {
         return ESP_ERR_INVALID_STATE;
     }
     int ox, oy, ow, oh;
-    tablet_lcd_viewport(w, h, &ox, &oy, &ow, &oh);
-    const size_t size = (size_t)TABLET_W * TABLET_H * sizeof(uint16_t);
-    memset(dst, 0, size);
-    esp_cache_msync(dst, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    tablet_lcd_fit(w, h, dw, dh, &ox, &oy, &ow, &oh);
+    memset(dst, 0, (size_t)dw * dh * sizeof(uint16_t));
+    esp_cache_msync(dst, dst_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
     ppa_srm_oper_config_t op;
     memset(&op, 0, sizeof(op));
     op.in.buffer = src;
@@ -210,9 +214,9 @@ esp_err_t tablet_lcd_scale_to_screen(const uint16_t *src, int w, int h, uint16_t
     op.in.block_h = h;
     op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
     op.out.buffer = dst;
-    op.out.buffer_size = size;
-    op.out.pic_w = TABLET_W;
-    op.out.pic_h = TABLET_H;
+    op.out.buffer_size = dst_size;
+    op.out.pic_w = dw;
+    op.out.pic_h = dh;
     op.out.block_offset_x = ox;
     op.out.block_offset_y = oy;
     op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
