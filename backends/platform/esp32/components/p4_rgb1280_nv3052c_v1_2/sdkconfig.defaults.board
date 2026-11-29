@@ -19,9 +19,12 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
 
-# Console on the USB Serial/JTAG port of the P4 (CDC-ACM on the PC), no secondary console
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+# Console: UART0 (TX GPIO 37, RX GPIO 38) primary, the app log is mirrored to the USB Serial/JTAG
+# port (CDC-ACM on the PC) as secondary console. With USB Serial/JTAG as the *primary* console the
+# board does not start (no output, display stays off); the extended screen firmware uses the same
+# combination as here.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
 
 # RGB driver of components/esp_lcd: bounce buffers filled by the ISR, which must stay in IRAM,
 # and the GDMA is restarted every VSYNC.
