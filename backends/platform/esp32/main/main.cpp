@@ -56,6 +56,7 @@
 #include "tablet_lcd.h"
 #include "tablet_settings.h"
 #include "tablet_ui.h"
+#include "tablet_usb_console.h"
 
 class OSystem_esp32 : public ModularMixerBackend, public ModularGraphicsBackend, Common::EventSource {
 public:
@@ -281,6 +282,9 @@ int app_main() {
 
 	//Keep the board powered after the power button is released
 	tablet_power_hold();
+	//Board v1.2: from here on the log goes to the USB CDC-ACM port (high-speed USB)
+	esp_err_t usb_ret=tablet_usb_console_init();
+	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
 
 	esp_err_t ret=tablet_lcd_init();
 	if (ret!=ESP_OK) {

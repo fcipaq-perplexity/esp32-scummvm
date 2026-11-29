@@ -4,3 +4,5 @@ dependencies:
   espressif/esp_board_manager:
     version: "~0.7.4"
     require: public
+  # CDC-ACM console on the USB OTG high-speed port
+  espressif/esp_tinyusb: "*"

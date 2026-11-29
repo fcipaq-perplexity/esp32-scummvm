@@ -39,7 +39,7 @@ After changing `board_devices.yaml`, run `idf.py bmgr -b p4_rgb1280_nv3052c_v1_2
 | Battery voltage (ADC, 2:1 divider) / charge status (low = charging) | 23 / 22 |
 | I2S DATA / BCLK / LRCLK (NS4168 amplifiers) | 13 / 12 / 10 |
 | Speaker / headphone amplifier enable | 9 / 11 |
-| Console: UART0 TX / RX (bootloader and app), app log also on USB Serial/JTAG (CDC-ACM) | 37 / 38 |
+| Console: bootloader and first lines on UART0 TX / RX, then the app log on USB CDC-ACM (TinyUSB, high-speed USB port) | 37 / 38, USB HS |
 
 ## Status
 

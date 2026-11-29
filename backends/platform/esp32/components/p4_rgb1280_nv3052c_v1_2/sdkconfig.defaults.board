@@ -19,12 +19,15 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
 
-# Console: UART0 (TX GPIO 37, RX GPIO 38) primary, the app log is mirrored to the USB Serial/JTAG
-# port (CDC-ACM on the PC) as secondary console. With USB Serial/JTAG as the *primary* console the
-# board does not start (no output, display stays off); the extended screen firmware uses the same
-# combination as here.
+# Console: the bootloader and the first lines of the app go to UART0 (TX GPIO 37, RX GPIO 38).
+# app_main then moves stdin/stdout/stderr to a TinyUSB CDC-ACM device on the USB OTG high-speed
+# port (main/tablet_usb_console.c). The USB Serial/JTAG controller is not used: it is fixed to the
+# full-speed PHY (GPIO 24/25), which is not the board's USB port (as primary console the board
+# does not start at all).
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
-CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 
 # RGB driver of components/esp_lcd: bounce buffers filled by the ISR, which must stay in IRAM,
 # and the GDMA is restarted every VSYNC.
