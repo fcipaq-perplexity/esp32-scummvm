@@ -284,7 +284,7 @@ esp_err_t esp_lcd_rgb_panel_set_yuv_conversion(esp_lcd_panel_handle_t panel, con
  * @brief Bounce buffer refill statistics (ScummVM tablet port addition)
  */
 typedef struct {
-    uint32_t budget_us;         /*!< time the LCD needs to send one bounce buffer */
+    uint32_t budget_us;         /*!< time a refill may take: (bounce buffers - 1) x the time the LCD needs for one */
     uint32_t max_interval_us;   /*!< longest time between two refill interrupts (should be about budget_us) */
     uint32_t max_fill_us;       /*!< longest refill (copy from the framebuffer; with CONFIG_LCD_RGB_BOUNCE_DMA the DMA transfer time) */
     uint32_t fills;             /*!< refills since the last reset */

@@ -62,6 +62,7 @@ static DRAM_ATTR struct {
     uint32_t late_interval;     /* EOF ISR entries later than 1.25 bounce buffer times */
     uint32_t long_fill;         /* refills longer than half a bounce buffer time */
     uint32_t budget;            /* one bounce buffer time, cycles */
+    uint32_t deadline;          /* time a refill may take: (number of bounce buffers - 1) x budget */
     uint32_t cpu_fills;         /* refills done by the CPU although the DMA refill is enabled */
     uint32_t dma_start;         /* cycle count when the running DMA refill was started */
 } s_bb_stats;
@@ -96,7 +97,11 @@ static DRAM_ATTR struct {
 #error "Unsupported GDMA bus type for RGB LCD"
 #endif
 
+#ifdef CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM
+#define RGB_LCD_PANEL_BOUNCE_BUF_NUM     CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM // bounce buffer number
+#else
 #define RGB_LCD_PANEL_BOUNCE_BUF_NUM     2 // bounce buffer number
+#endif
 
 ESP_LOG_ATTR_TAG(TAG, "lcd.rgb");
 
@@ -388,6 +393,8 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
     if (bb_size) {
         ESP_RETURN_ON_FALSE(fb_size % bb_size == 0, ESP_ERR_INVALID_ARG, TAG, "frame buffer size must be multiple of bounce buffer size");
         expect_bb_eof_count = fb_size / bb_size;
+        ESP_RETURN_ON_FALSE(expect_bb_eof_count % RGB_LCD_PANEL_BOUNCE_BUF_NUM == 0, ESP_ERR_INVALID_ARG, TAG,
+                            "frame buffer size must be a multiple of %d bounce buffers", RGB_LCD_PANEL_BOUNCE_BUF_NUM);
     }
 
 #if CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
@@ -974,7 +981,10 @@ static IRAM_ATTR bool lcd_rgb_panel_fill_bounce_buffer(esp_rgb_panel_t *panel, u
         // Refill by DMA: it reads the frame buffer from PSRAM directly, not through the L2 cache
         // that the CPUs load heavily (the CPU copy got up to 3x slower then and ran the LCD FIFO dry)
         if (panel->m2m_ready && !panel->m2m_busy) {
-            int bb = (buffer == panel->bounce_buffer[0]) ? 0 : 1;
+            int bb = 0;
+            while (bb < RGB_LCD_PANEL_BOUNCE_BUF_NUM - 1 && buffer != panel->bounce_buffer[bb]) {
+                bb++;
+            }
             size_t section = (size_t)panel->bounce_pos_px * bytes_per_pixel / panel->bb_size;
             if (section < panel->m2m_sections) {
                 panel->m2m_busy = true;
@@ -1053,7 +1063,7 @@ static IRAM_ATTR bool lcd_rgb_panel_eof_handler(gdma_channel_handle_t dma_chan, 
         }
         s_bb_stats.last_eof = t0;
         if (fill > s_bb_stats.max_fill) s_bb_stats.max_fill = fill;
-        if (s_bb_stats.budget && fill > s_bb_stats.budget / 2) s_bb_stats.long_fill++;
+        if (s_bb_stats.deadline && fill > s_bb_stats.deadline / 2) s_bb_stats.long_fill++;
         s_bb_stats.fills++;
     } else {
         // if not bounce buffer, the DMA EOF event means the end of a frame has been sent out to the LCD controller
@@ -1114,7 +1124,7 @@ static IRAM_ATTR bool lcd_rgb_m2m_rx_eof(gdma_channel_handle_t dma_chan, gdma_ev
     esp_rgb_panel_t *rgb_panel = (esp_rgb_panel_t *)user_data;
     uint32_t t = esp_cpu_get_cycle_count() - s_bb_stats.dma_start;
     if (t > s_bb_stats.max_fill) s_bb_stats.max_fill = t;
-    if (s_bb_stats.budget && t > s_bb_stats.budget / 2) s_bb_stats.long_fill++;
+    if (s_bb_stats.deadline && t > s_bb_stats.deadline / 2) s_bb_stats.long_fill++;
     rgb_panel->m2m_busy = false;
     return false;
 }
@@ -1368,7 +1378,7 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
 
     if (panel->bb_size) {
         // Catch de-synced frame buffer and reset if needed.
-        if (panel->bounce_pos_px > bb_size_px * 2) {
+        if (panel->bounce_pos_px > bb_size_px * RGB_LCD_PANEL_BOUNCE_BUF_NUM) {
             panel->bounce_pos_px = 0;
         }
         // Pre-fill bounce buffer 0, if the EOF ISR didn't do that already. It must be complete
@@ -1402,9 +1412,11 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
 #endif
 
     if (panel->bb_size) {
-        // Fill 2nd bounce buffer while 1st is being sent out, if needed.
-        if (panel->bounce_pos_px < bb_size_px * 2) {
-            lcd_rgb_panel_fill_bounce_buffer(panel, panel->bounce_buffer[1]);
+        // Fill the other bounce buffers while the 1st is being sent out, if needed.
+        for (int i = 1; i < RGB_LCD_PANEL_BOUNCE_BUF_NUM; i++) {
+            if (panel->bounce_pos_px < bb_size_px * (i + 1)) {
+                lcd_rgb_panel_fill_bounce_buffer(panel, panel->bounce_buffer[i]);
+            }
         }
     }
 
@@ -1425,8 +1437,9 @@ static void lcd_rgb_panel_start_transmission(esp_rgb_panel_t *rgb_panel)
         bool ready = rgb_panel->m2m_ready;   // both must be complete before the LCD starts: CPU copy
         rgb_panel->m2m_ready = false;
 #endif
-        lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[0]);
-        lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[1]);
+        for (int i = 0; i < RGB_LCD_PANEL_BOUNCE_BUF_NUM; i++) {
+            lcd_rgb_panel_fill_bounce_buffer(rgb_panel, rgb_panel->bounce_buffer[i]);
+        }
 #if CONFIG_LCD_RGB_BOUNCE_DMA
         rgb_panel->m2m_ready = ready;
 #endif
@@ -1594,8 +1607,9 @@ esp_err_t esp_lcd_rgb_panel_get_bb_stats(esp_lcd_panel_handle_t panel, esp_lcd_r
         uint64_t line_clk = rgb_panel->timings.h_res + rgb_panel->timings.hsync_pulse_width +
                             rgb_panel->timings.hsync_back_porch + rgb_panel->timings.hsync_front_porch;
         s_bb_stats.budget = (uint32_t)(lines * line_clk * esp_clk_cpu_freq() / rgb_panel->timings.pclk_hz);
+        s_bb_stats.deadline = s_bb_stats.budget * (RGB_LCD_PANEL_BOUNCE_BUF_NUM - 1);
     }
-    stats->budget_us = s_bb_stats.budget / mhz;
+    stats->budget_us = s_bb_stats.deadline / mhz;
     stats->max_interval_us = s_bb_stats.max_interval / mhz;
     stats->max_fill_us = s_bb_stats.max_fill / mhz;
     stats->fills = s_bb_stats.fills;

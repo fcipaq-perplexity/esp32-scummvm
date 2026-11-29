@@ -20,15 +20,27 @@ menu "ESP-Driver:LCD Controller Configurations"
                 Only need to enable it when in your application, the DMA can't deliver data
                 as fast as the LCD consumes it.
 
+        config LCD_RGB_BOUNCE_BUFFER_NUM
+            int "Number of bounce buffers"
+            range 2 4
+            default 2
+            help
+                The LCD DMA cycles through this many bounce buffers. While one is refilled, the
+                others are still queued, so a refill may take (N - 1) times the time of one bounce
+                buffer. More, smaller buffers (same total RAM) tolerate a slow refill better. The
+                number of bounce buffers per frame must be a multiple of N.
+
         config LCD_RGB_BOUNCE_DMA
             bool "Refill the bounce buffers by DMA instead of a CPU copy"
             depends on IDF_TARGET_ESP32P4
-            default y
+            default n
             help
                 A memory-to-memory GDMA channel (highest priority) copies the frame buffer sections
                 into the bounce buffers. It reads PSRAM directly instead of through the L2 cache,
                 so heavy CPU load does not slow the refill down. Needs a few KiB of internal RAM
                 for the prepared link lists. Falls back to the CPU copy if the setup fails.
+                Measured on the tablet boards: ~35 MB/s from PSRAM, slower than the CPU copy with
+                L2 preload (~180 MB/s), so it is off by default.
 
         config LCD_RGB_SPLIT_FRAME
             bool "Scan out every RGB frame in two halves (vertical resolution workaround)"

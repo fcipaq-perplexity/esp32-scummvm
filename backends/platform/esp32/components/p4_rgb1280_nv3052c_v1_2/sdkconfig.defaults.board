@@ -32,6 +32,8 @@ CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 # RGB driver of components/esp_lcd: bounce buffers filled by the ISR, which must stay in IRAM,
 # and the GDMA is restarted every VSYNC.
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
+# 4 bounce buffers of 14400 px (board_devices.yaml), refilled by the CPU
+CONFIG_LCD_RGB_BOUNCE_BUFFER_NUM=4
 CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
 CONFIG_LCD_RGB_SPLIT_FRAME=y
 CONFIG_LCD_RGB_SPLIT_FIFO_OFFSET=0
