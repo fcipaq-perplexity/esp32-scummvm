@@ -93,6 +93,7 @@ private:
 	int64_t _last_ts_time_us;
 	bool _ui_was_active;
 	PauseToken _ui_pause;
+	bool _ui_paused;
 };
 
 OSystem_esp32::OSystem_esp32(bool silenceLogs) :
@@ -102,6 +103,7 @@ OSystem_esp32::OSystem_esp32(bool silenceLogs) :
 	_was_touched = 0;
 	_mousedown_queued = false;
 	_ui_was_active = false;
+	_ui_paused = false;
 }
 
 OSystem_esp32::~OSystem_esp32() {
@@ -141,9 +143,15 @@ bool OSystem_esp32::pollEvent(Common::Event &event) {
 	if (ui!=_ui_was_active) {
 		_ui_was_active=ui;
 		if (ui) {
-			if (g_engine) _ui_pause=g_engine->pauseEngine();
-		} else {
+			if (g_engine) {
+				_ui_pause=g_engine->pauseEngine();
+				_ui_paused=true;
+			}
+		} else if (_ui_paused) {
+			//only if a game was paused: clear() on an empty token is an error() (crashed when the
+			//menu was closed in the launcher, where there is no engine)
 			_ui_pause.clear();
+			_ui_paused=false;
 		}
 		_mousedown_queued=false;
 		if (ui && _was_touched==1) {

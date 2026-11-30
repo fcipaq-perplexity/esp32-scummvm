@@ -36,6 +36,7 @@
 #include "common/compression/unzip.h"
 #include "common/events.h"
 #include "common/queue.h"
+#include "common/system.h"
 
 #define KEY_START_CHAR ('[')
 #define KEY_END_CHAR (']')
@@ -46,20 +47,32 @@ namespace Common {
  * Event source for the keys typed on the virtual keyboard. Unlike EventManager::pushEvent()
  * (an artificial event source, never mapped), it lets the keymapper map the keys like those of a
  * real keyboard, so engines that only react to keymapper actions (e.g. "Exit cutscene" on Esc in
- * AGOS) get them. Keys without a mapping reach the engine unchanged.
+ * AGOS) get them. Keys without a mapping reach the engine unchanged. Key-ups are held back
+ * kKeyHoldMs after their key-down.
  */
 class VirtualKeyboardEventSource : public EventSource {
 public:
+	VirtualKeyboardEventSource() : _holdUntil(0) {}
 	void addEvent(const Event &evt) { _queue.push(evt); }
 	bool pollEvent(Event &evt) override {
 		if (_queue.empty())
 			return false;
+		// Hold a key-up back for a while after its key-down, like a real key press: engines that
+		// sample a keymapper action in their game loop (AGOS sets _action on ACTION_START, clears it
+		// on ACTION_END and checks it later) would miss a press released in the same poll.
+		uint32 now = g_system->getMillis();
+		if (_queue.front().type == EVENT_KEYUP && (int32)(now - _holdUntil) < 0)
+			return false;
 		evt = _queue.pop();
+		if (evt.type == EVENT_KEYDOWN)
+			_holdUntil = now + kKeyHoldMs;
 		return true;
 	}
 	bool allowMapping() const override { return true; }
 private:
+	static const uint32 kKeyHoldMs = 120;
 	Queue<Event> _queue;
+	uint32 _holdUntil;
 };
 
 // Owned by the event dispatcher it is registered with (autoFree)
