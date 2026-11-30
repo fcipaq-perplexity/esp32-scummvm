@@ -27,6 +27,12 @@ esp_err_t tablet_lcd_init(void);
  * centered with black bars. Waits for the previous flip. ESP_ERR_INVALID_STATE while the menu is open. */
 esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h);
 
+/* Aspect ratio correction: 320x200 and 640x400 pictures are shown 4:3 (pixels 1.2x as high as
+ * wide, like on the CRT monitors these games were made for) instead of with square pixels.
+ * Applies to tablet_lcd_present, tablet_lcd_viewport, tablet_lcd_fit and tablet_lcd_scale_to. */
+void tablet_lcd_set_aspect(bool on);
+bool tablet_lcd_get_aspect(void);
+
 /* Where a w x h picture ends up on the landscape screen (same rule as tablet_lcd_present) */
 void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh);
 /* Same rule for a dw x dh target */

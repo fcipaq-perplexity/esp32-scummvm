@@ -114,7 +114,7 @@ private:
 	Graphics::Surface _overlay;
 	uint16_t *_clearBuf = nullptr;
 	int _clearBufSize = 0;
-	int _cur_fb;
+	int _cur_fb = 0;
 	QueueHandle_t _fb_num_q;
 	QueueHandle_t _fb_ret_q;
 };

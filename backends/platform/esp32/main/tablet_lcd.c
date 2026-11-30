@@ -101,24 +101,60 @@ static void flip(void)
     s_back ^= 1;
 }
 
-void tablet_lcd_fit(int w, int h, int dw, int dh, int *ox, int *oy, int *ow, int *oh)
+/* 4:3 for 320x200 and 640x400 pictures (games made for 4:3 monitors with non-square pixels) */
+static volatile bool s_aspect;
+
+void tablet_lcd_set_aspect(bool on)
+{
+    s_aspect = on;
+}
+
+bool tablet_lcd_get_aspect(void)
+{
+    return s_aspect;
+}
+
+static bool aspect_applies(int w, int h)
+{
+    return s_aspect && (h == 200 || h == 400) && w * 3 > h * 4;
+}
+
+/* Placement and PPA scale factors (in 1/16, the step of the PPA) of a w x h picture in dw x dh */
+static void fit_scales(int w, int h, int dw, int dh, int *ox, int *oy, int *ow, int *oh, int *sx16, int *sy16)
 {
     if (w <= 0 || h <= 0) {
         *ox = *oy = 0; *ow = dw; *oh = dh;
+        *sx16 = *sy16 = 16;
         return;
     }
-    /* The PPA scales in steps of 1/16 */
-    int s16 = dw * 16 / w;
-    if (dh * 16 / h < s16) {
-        s16 = dh * 16 / h;
+    int sx = dw * 16 / w;
+    int sy = dh * 16 / h;
+    if (aspect_applies(w, h)) {
+        /* rows 1.2x as high as the columns are wide: 320x200 shows as 320x240 */
+        if (sy * 5 > sx * 6) {
+            sy = sx * 6 / 5;            /* width limited */
+        } else {
+            sx = (sy * 5 * 2 + 6) / 12; /* height limited: nearest step */
+        }
+    } else if (sy < sx) {
+        sx = sy;
+    } else {
+        sy = sx;
     }
-    if (s16 < 1) {
-        s16 = 1;
-    }
-    *ow = w * s16 / 16;
-    *oh = h * s16 / 16;
+    sx = sx < 1 ? 1 : sx;
+    sy = sy < 1 ? 1 : sy;
+    *sx16 = sx;
+    *sy16 = sy;
+    *ow = w * sx / 16;
+    *oh = h * sy / 16;
     *ox = (dw - *ow) / 2;
     *oy = (dh - *oh) / 2;
+}
+
+void tablet_lcd_fit(int w, int h, int dw, int dh, int *ox, int *oy, int *ow, int *oh)
+{
+    int sx16, sy16;
+    fit_scales(w, h, dw, dh, ox, oy, ow, oh, &sx16, &sy16);
 }
 
 void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh)
@@ -127,18 +163,18 @@ void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh)
 }
 
 static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
-                                   int ox, int oy, int ow, int oh, int s16);
+                                   int ox, int oy, int ow, int oh, int sx16, int sy16);
 
-/* PPA: src (w x h, landscape) scaled by s16/16 into the panel framebuffer fb, rotated */
+/* PPA: src (w x h, landscape) scaled by sx16/16 x sy16/16 into the panel framebuffer fb, rotated */
 static esp_err_t ppa_to_panel(const uint16_t *src, int w, int h, uint16_t *fb, int ox, int oy, int ow, int oh,
-                              int s16)
+                              int sx16, int sy16)
 {
-    return ppa_to_panel_rows(src, w, h, 0, h, fb, ox, oy, ow, oh, s16);
+    return ppa_to_panel_rows(src, w, h, 0, h, fb, ox, oy, ow, oh, sx16, sy16);
 }
 
 /* Same for the rows in_y .. in_y + in_h - 1 of src only (oy/oh: where these rows end up) */
 static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
-                                   int ox, int oy, int ow, int oh, int s16)
+                                   int ox, int oy, int ow, int oh, int sx16, int sy16)
 {
     ppa_srm_oper_config_t op;
     memset(&op, 0, sizeof(op));
@@ -163,8 +199,8 @@ static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, 
     op.out.block_offset_x = oy;
     op.out.block_offset_y = TABLET_W - ox - ow;
 #endif
-    op.scale_x = (float)s16 / 16.0f;
-    op.scale_y = op.scale_x;
+    op.scale_x = (float)sx16 / 16.0f;
+    op.scale_y = (float)sy16 / 16.0f;
     op.mode = PPA_TRANS_MODE_BLOCKING;
     return ppa_do_scale_rotate_mirror(s_ppa, &op);
 }
@@ -178,15 +214,14 @@ static void clear_fb(int i)
 /* Draws a picture into the back framebuffer (letterboxed) */
 static esp_err_t render_back(const uint16_t *src, int w, int h)
 {
-    int ox, oy, ow, oh;
-    tablet_lcd_viewport(w, h, &ox, &oy, &ow, &oh);
-    const int s16 = ow * 16 / w;
+    int ox, oy, ow, oh, sx16, sy16;
+    fit_scales(w, h, TABLET_W, TABLET_H, &ox, &oy, &ow, &oh, &sx16, &sy16);
     const uint32_t geom = ((uint32_t)ow << 16) | (uint32_t)oh;
     if (s_fb_geom[s_back] != geom) {
         clear_fb(s_back);               /* black bars around the new picture size */
         s_fb_geom[s_back] = geom;
     }
-    return ppa_to_panel(src, w, h, s_fb[s_back], ox, oy, ow, oh, s16);
+    return ppa_to_panel(src, w, h, s_fb[s_back], ox, oy, ow, oh, sx16, sy16);
 }
 
 esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h)
@@ -212,8 +247,8 @@ esp_err_t tablet_lcd_scale_to(const uint16_t *src, int w, int h, uint16_t *dst, 
     if (!s_ppa || !src || !dst) {
         return ESP_ERR_INVALID_STATE;
     }
-    int ox, oy, ow, oh;
-    tablet_lcd_fit(w, h, dw, dh, &ox, &oy, &ow, &oh);
+    int ox, oy, ow, oh, sx16, sy16;
+    fit_scales(w, h, dw, dh, &ox, &oy, &ow, &oh, &sx16, &sy16);
     memset(dst, 0, (size_t)dw * dh * sizeof(uint16_t));
     esp_cache_msync(dst, dst_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
     ppa_srm_oper_config_t op;
@@ -232,8 +267,8 @@ esp_err_t tablet_lcd_scale_to(const uint16_t *src, int w, int h, uint16_t *dst, 
     op.out.block_offset_y = oy;
     op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
     op.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
-    op.scale_x = (float)(ow * 16 / w) / 16.0f;
-    op.scale_y = op.scale_x;
+    op.scale_x = (float)sx16 / 16.0f;
+    op.scale_y = (float)sy16 / 16.0f;
     op.mode = PPA_TRANS_MODE_BLOCKING;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t ret = ppa_do_scale_rotate_mirror(s_ppa, &op);
@@ -264,7 +299,7 @@ esp_err_t tablet_lcd_ui_present_rows(const uint16_t *src, int y1, int y2)
     if (s_ui_active && s_ui_shown) {
         /* only the changed rows, straight into the framebuffer on screen */
         ret = ppa_to_panel_rows(src, TABLET_W, TABLET_H, y1, y2 - y1 + 1, s_fb[s_back ^ 1],
-                                0, y1, TABLET_W, y2 - y1 + 1, 16);
+                                0, y1, TABLET_W, y2 - y1 + 1, 16, 16);
     }
     xSemaphoreGive(s_lock);
     if (ret == ESP_ERR_INVALID_STATE && s_ui_active) {
@@ -281,7 +316,7 @@ esp_err_t tablet_lcd_ui_present(const uint16_t *src)
         if (!s_ui_shown) {
             /* First picture: into the free framebuffer, the game picture stays in the other one */
             wait_flip();
-            ret = ppa_to_panel(src, TABLET_W, TABLET_H, s_fb[s_back], 0, 0, TABLET_W, TABLET_H, 16);
+            ret = ppa_to_panel(src, TABLET_W, TABLET_H, s_fb[s_back], 0, 0, TABLET_W, TABLET_H, 16, 16);
             s_fb_geom[s_back] = 0;
             if (ret == ESP_OK) {
                 flip();
@@ -289,7 +324,7 @@ esp_err_t tablet_lcd_ui_present(const uint16_t *src)
             }
         } else {
             /* Updates go straight into the framebuffer on screen */
-            ret = ppa_to_panel(src, TABLET_W, TABLET_H, s_fb[s_back ^ 1], 0, 0, TABLET_W, TABLET_H, 16);
+            ret = ppa_to_panel(src, TABLET_W, TABLET_H, s_fb[s_back ^ 1], 0, 0, TABLET_W, TABLET_H, 16, 16);
         }
     }
     xSemaphoreGive(s_lock);

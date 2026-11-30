@@ -164,6 +164,16 @@ bool OSystem_esp32::pollEvent(Common::Event &event) {
 		_was_touched=0;
 	}
 	if (ui) return false;
+	//Aspect ratio picked in the on-board menu (applied once it is closed, so that the next frame
+	//is not dropped): ScummVM's own setting, for the running game or else globally
+	int aspect=tablet_ui_take_aspect();
+	if (aspect>=0) {
+		const Common::String &dom=(g_engine && !ConfMan.getActiveDomainName().empty())
+			? ConfMan.getActiveDomainName() : Common::ConfigManager::kApplicationDomain;
+		ConfMan.setBool("aspect_ratio", aspect!=0, dom);
+		ConfMan.flushToDisk();
+		setFeatureState(OSystem::kFeatureAspectRatioCorrection, aspect!=0);
+	}
 	if (_mousedown_queued) {
 		event.type = Common::EVENT_LBUTTONDOWN;
 		_mousedown_queued=false;

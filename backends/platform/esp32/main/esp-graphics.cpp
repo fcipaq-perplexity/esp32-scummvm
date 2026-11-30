@@ -61,14 +61,21 @@ bool EspGraphicsManager::hasFeature(OSystem::Feature f) const {
 	if (f==OSystem::kFeatureNoQuit) return true;
 	if (f==OSystem::kFeatureStretchMode) return true;
 	if (f==OSystem::kFeatureVirtualKeyboard) return true;
+	if (f==OSystem::kFeatureAspectRatioCorrection) return true;
 	return false;
 }
 
 void EspGraphicsManager::setFeatureState(OSystem::Feature f, bool enable) {
-
+	if (f==OSystem::kFeatureAspectRatioCorrection && tablet_lcd_get_aspect()!=enable) {
+		tablet_lcd_set_aspect(enable);
+		//show the current picture again with the new geometry
+		if (_surf[_cur_fb].w>0) _dirty[_cur_fb]=Common::Rect(0, 0, _surf[_cur_fb].w, _surf[_cur_fb].h);
+		_overlayDirty=true;
+	}
 }
 
 bool EspGraphicsManager::getFeatureState(OSystem::Feature f) const {
+	if (f==OSystem::kFeatureAspectRatioCorrection) return tablet_lcd_get_aspect();
 	return false;
 }
 

@@ -7,7 +7,7 @@
  *   [Turn off | Enable OTG]   (each only if available)
  *   [Brightness slider]
  *   [Volume slider]
- *   [Audio output]   (only if available)
+ *   [Audio output | Aspect ratio]   (audio only if available)
  * A row holds up to UIM_ROW_ITEMS buttons of equal width.
  *
  *  - A button acts when the finger is lifted inside it (lifting outside cancels).
@@ -39,9 +39,10 @@ enum {
     UIM_ITEM_VOLUME,
     UIM_ITEM_AUDIO,             /* toggles between speaker and headphones */
     UIM_ITEM_OTG,               /* exposes the SD card as a USB drive */
+    UIM_ITEM_ASPECT,            /* toggles 4:3 / square pixels for 320x200 games */
 };
 
-enum { UIM_HAS_OFF = 1, UIM_HAS_AUDIO = 2, UIM_HAS_OTG = 4 };
+enum { UIM_HAS_OFF = 1, UIM_HAS_AUDIO = 2, UIM_HAS_OTG = 4, UIM_HAS_ASPECT = 8 };
 enum { UIM_DOWN = 1, UIM_MOVE = 2, UIM_UP = 3 };
 
 enum {
@@ -54,6 +55,7 @@ enum {
     UIA_AUDIO,          /* toggle speaker / headphones, redraw the row */
     UIA_OTG,            /* enter USB storage mode */
     UIA_CLOSE,          /* idle timeout */
+    UIA_ASPECT,         /* toggle the aspect ratio correction, redraw the row */
 };
 
 typedef struct { int kind; int item; int value; } uim_action_t;
@@ -102,10 +104,10 @@ static inline void uim_init(uim_t *m, int w, int h, int flags, int bright, int v
     uim_add_row(m, r, 1);
     r[0] = UIM_ITEM_VOLUME;
     uim_add_row(m, r, 1);
-    if (flags & UIM_HAS_AUDIO) {
-        r[0] = UIM_ITEM_AUDIO;
-        uim_add_row(m, r, 1);
-    }
+    n = 0;
+    if (flags & UIM_HAS_AUDIO) r[n++] = UIM_ITEM_AUDIO;
+    if (flags & UIM_HAS_ASPECT) r[n++] = UIM_ITEM_ASPECT;
+    uim_add_row(m, r, n);
     const int avail = h - UIM_HEADER_H - UIM_FOOTER_H;
     m->row_h = UIM_ROW_H;
     if (m->rows * UIM_ROW_H + (m->rows - 1) * UIM_GAP > avail) {
@@ -290,6 +292,8 @@ static inline uim_action_t uim_event(uim_t *m, int phase, int x, int y, uint32_t
     switch (it) {
     case UIM_ITEM_AUDIO:
         return uim_act(UIA_AUDIO, it, 0);
+    case UIM_ITEM_ASPECT:
+        return uim_act(UIA_ASPECT, it, 0);
     default:
         return uim_act(UIA_REDRAW, it, 0);
     }

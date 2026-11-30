@@ -21,6 +21,10 @@ bool tablet_ui_active(void);
  * True if the menu takes the contacts (also until the finger is lifted after it closed). */
 bool tablet_ui_touch(int cnt, const uint16_t *x, const uint16_t *y);
 
+/* Aspect ratio picked in the menu since the last call: 1 = 4:3, 0 = square pixels, -1 = no change.
+ * Polled by the ScummVM task, which applies it (kFeatureAspectRatioCorrection) and saves it. */
+int tablet_ui_take_aspect(void);
+
 /* Boot status screen: draws the text (lines separated by '\n', centered) on a dark background and
  * shows it (also inside the menu, for the USB storage mode). Needs tablet_ui_init() and tablet_lcd_init(). */
 void tablet_ui_boot_text(const char *text);

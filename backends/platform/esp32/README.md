@@ -65,6 +65,11 @@ with the better viewing angle of the panel when the tablet is held in the hands.
 orientation disable `CONFIG_TABLET_ROTATE_270` in menuconfig ("ScummVM tablet"); touch follows
 automatically.
 
+Aspect ratio correction: 320x200 and 640x400 games were made for 4:3 monitors with pixels taller
+than wide. With ScummVM's "Aspect ratio correction" on (its default; Options, Graphics, globally or
+per game, or the Aspect button of the on-board menu) they are shown 4:3, 960x712 (the PPA scales
+columns x3 and rows x3.5625, its steps are 1/16). Off, the pixels are square: 1140x712.
+
 Touching the screen moves the mouse and clicks. Two fingers bring up the onscreen keyboard.
 
 On-board menu (board v1.2)
@@ -80,6 +85,9 @@ battery level and has:
   file system), so unsaved progress is lost, as with Turn off.
 * **Brightness** and **Volume** sliders.
 * **Audio**: speaker or headphones.
+* **Aspect**: 4:3 or square pixels for 320x200 / 640x400 games. This is ScummVM's "Aspect ratio
+  correction" setting: in a game it is saved for that game, in the launcher as the global default
+  (`scummvm.ini`). Applied when the menu closes.
 
 The menu closes by itself after 30 s without touch (`CONFIG_TABLET_UI_TIMEOUT_S`). Settings are
 saved to `/settings.dat` on the SD card when a slider is released and when the menu closes.
