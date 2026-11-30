@@ -1,12 +1,13 @@
 menu "ScummVM tablet"
 
     config TABLET_ROTATE_270
-        bool "Rotate the picture by 270 degrees (default: 90 degrees counter-clockwise)"
-        default n
+        bool "Rotate the picture by 270 degrees counter-clockwise (off: 90 degrees)"
+        default y
         help
-            The 720x1280 panel is used in landscape (1280x720). The PPA rotates every picture by
-            90 degrees counter-clockwise into the panel. Enable this to turn it the other way round
-            (upside down landscape). Touch coordinates follow automatically.
+            The 720x1280 panel is used in landscape (1280x720); the PPA rotates every picture into
+            the panel. 270 degrees is the orientation with the better viewing angle of the panel
+            when the tablet is held in the hands; disable it for the opposite landscape (90
+            degrees). Touch coordinates follow automatically.
 
     choice TABLET_GUI_RES
         prompt "Resolution of the ScummVM GUI (launcher, options, in-game menus)"

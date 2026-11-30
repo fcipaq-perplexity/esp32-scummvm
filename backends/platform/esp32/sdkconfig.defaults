@@ -44,3 +44,6 @@ CONFIG_FATFS_VFS_FSTAT_BLKSIZE=4096
 # The RGB panel ISR fills the LCD bounce buffers
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+
+# Landscape orientation with the better viewing angle of the panel (main/Kconfig.projbuild)
+CONFIG_TABLET_ROTATE_270=y

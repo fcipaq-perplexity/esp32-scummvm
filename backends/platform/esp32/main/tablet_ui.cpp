@@ -106,21 +106,20 @@ static void draw_button(int item)
     case UIM_ITEM_OFF: label = s_m.armed == item ? "Tap again to turn off" : "Turn off"; break;
     case UIM_ITEM_OTG: label = s_m.armed == item ? "Tap again: USB storage" : "Enable OTG"; break;
     case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
+    case UIM_ITEM_ESC: label = "Skip (Esc)"; break;
+    case UIM_ITEM_GMM: label = "ScummVM menu"; break;
     default: break;
     }
     text_centered((x1 + x2) / 2, y1 + (s_m.row_h - fh) / 2, C_TEXT, label);
 }
 
+/* Draws the whole row that holds the item */
 static void draw_row(int item)
 {
-    if (uim_is_power(item)) {
-        /* the power row holds Turn off and Enable OTG */
-        if (s_m.has_off) draw_button(UIM_ITEM_OFF);
-        if (s_m.has_otg) draw_button(UIM_ITEM_OTG);
-        return;
-    }
     if (!uim_is_slider(item)) {
-        draw_button(item);
+        const int row = uim_find(&s_m, item, NULL);
+        if (row < 0) return;
+        for (int i = 0; i < s_m.row_count[row]; i++) draw_button(s_m.row_items[row][i]);
         return;
     }
     int x1, y1, x2, y2;
@@ -147,7 +146,7 @@ static void draw_page(void)
 {
     draw_rect_fill(0, 0, s_m.w - 1, s_m.h - 1, C_BG, s_g);
     draw_battery_header(true);
-    for (int i = 0; i < s_m.rows; ++i) draw_row(s_m.row_item[i]);
+    for (int r = 0; r < s_m.rows; ++r) draw_row(s_m.row_items[r][0]);
     text_centered(s_m.w / 2, s_m.h - UIM_FOOTER_H + 20, C_HINT, "Press the button to close");
 }
 
@@ -155,6 +154,31 @@ static void show(void)
 {
     esp_err_t ret = tablet_lcd_ui_present(s_off);
     if (ret != ESP_OK) ESP_LOGW(TAG, "Cannot show the menu: %s", esp_err_to_name(ret));
+}
+
+/* Only the rows y1..y2 of the screen (much less work for the PPA than the whole menu) */
+static void show_rows(int y1, int y2)
+{
+    esp_err_t ret = tablet_lcd_ui_present_rows(s_off, y1, y2);
+    if (ret != ESP_OK) ESP_LOGW(TAG, "Cannot show the menu: %s", esp_err_to_name(ret));
+}
+
+static void show_row(int item)
+{
+    int x1, y1, x2, y2;
+    uim_row_rect(&s_m, uim_find(&s_m, item, NULL), &x1, &y1, &x2, &y2);
+    show_rows(y1, y2);
+}
+
+/* Action for the game, taken by main.cpp after the menu closed */
+static volatile int s_game_action = TABLET_UI_ACTION_NONE;
+
+extern "C" int tablet_ui_take_game_action(void)
+{
+    if (s_open) return TABLET_UI_ACTION_NONE;
+    const int a = s_game_action;
+    s_game_action = TABLET_UI_ACTION_NONE;
+    return a;
 }
 
 static void ui_close(void)
@@ -201,21 +225,33 @@ static void handle(uim_action_t a)
     tablet_settings_t *st = tablet_settings();
     switch (a.kind) {
     case UIA_REDRAW:
-        if (a.item < 0) draw_page();
-        else draw_row(a.item);
-        show();
+        if (a.item < 0) {
+            /* a full redraw may come with a new slider value (see uim_event) */
+            if (st->brightness != s_m.bright) { st->brightness = s_m.bright; tablet_backlight_set(s_m.bright); }
+            if (st->volume != s_m.volume) { st->volume = s_m.volume; tablet_audio_set_volume(s_m.volume); }
+            draw_page();
+            show();
+        } else {
+            draw_row(a.item);
+            show_row(a.item);
+        }
         break;
     case UIA_BRIGHTNESS:
         st->brightness = a.value;
         tablet_backlight_set(a.value);
         draw_row(a.item);
-        show();
+        show_row(a.item);
         break;
     case UIA_VOLUME:
         st->volume = a.value;
         tablet_audio_set_volume(a.value);
         draw_row(a.item);
-        show();
+        show_row(a.item);
+        break;
+    case UIA_ESC:
+    case UIA_GMM:
+        s_game_action = a.kind == UIA_ESC ? TABLET_UI_ACTION_ESC : TABLET_UI_ACTION_MAINMENU;
+        ui_close();
         break;
     case UIA_SAVE:
         tablet_settings_save();
@@ -225,7 +261,7 @@ static void handle(uim_action_t a)
         tablet_audio_set_headphones(st->headphones);
         ESP_LOGI(TAG, "Audio output: %s", st->headphones ? "headphones" : "speaker");
         draw_row(a.item);
-        show();
+        show_row(a.item);
         break;
     case UIA_OTG: {
         s_otg = true;
@@ -265,11 +301,19 @@ static void ui_task(void *arg)
                 else ui_open();
                 continue;
             }
+            if (msg.kind == MSG_TOUCH && msg.phase == UIM_MOVE) {
+                /* only the latest position of a finger movement counts: the queue would otherwise
+                 * replay every step and the slider would lag behind the finger */
+                ui_msg_t next;
+                while (xQueuePeek(s_queue, &next, 0) == pdTRUE && next.kind == MSG_TOUCH && next.phase == UIM_MOVE) {
+                    xQueueReceive(s_queue, &msg, 0);
+                }
+            }
             if (s_open && !s_otg) handle(uim_event(&s_m, msg.phase, msg.x, msg.y, now_ms()));
         }
         if (s_open && !s_otg) {
             handle(uim_tick(&s_m, now_ms()));
-            if (s_open && draw_battery_header(false)) show();
+            if (s_open && draw_battery_header(false)) show_rows(0, UIM_HEADER_H - 1);
         }
     }
 }

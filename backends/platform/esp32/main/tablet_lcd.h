@@ -40,6 +40,8 @@ esp_err_t tablet_lcd_scale_to(const uint16_t *src, int w, int h, uint16_t *dst, 
  * picture comes back). */
 esp_err_t tablet_lcd_ui_begin(void);
 esp_err_t tablet_lcd_ui_present(const uint16_t *src);
+/* Only the rows y1..y2 of the menu picture (faster, e.g. for a slider) */
+esp_err_t tablet_lcd_ui_present_rows(const uint16_t *src, int y1, int y2);
 void tablet_lcd_ui_end(void);
 
 /* Backlight 0..100 % (Board Manager device lcd_brightness) */

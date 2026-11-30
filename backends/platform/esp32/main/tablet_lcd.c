@@ -126,9 +126,19 @@ void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh)
     tablet_lcd_fit(w, h, TABLET_W, TABLET_H, ox, oy, ow, oh);
 }
 
+static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
+                                   int ox, int oy, int ow, int oh, int s16);
+
 /* PPA: src (w x h, landscape) scaled by s16/16 into the panel framebuffer fb, rotated */
 static esp_err_t ppa_to_panel(const uint16_t *src, int w, int h, uint16_t *fb, int ox, int oy, int ow, int oh,
                               int s16)
+{
+    return ppa_to_panel_rows(src, w, h, 0, h, fb, ox, oy, ow, oh, s16);
+}
+
+/* Same for the rows in_y .. in_y + in_h - 1 of src only (oy/oh: where these rows end up) */
+static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
+                                   int ox, int oy, int ow, int oh, int s16)
 {
     ppa_srm_oper_config_t op;
     memset(&op, 0, sizeof(op));
@@ -136,7 +146,8 @@ static esp_err_t ppa_to_panel(const uint16_t *src, int w, int h, uint16_t *fb, i
     op.in.pic_w = w;
     op.in.pic_h = h;
     op.in.block_w = w;
-    op.in.block_h = h;
+    op.in.block_h = in_h;
+    op.in.block_offset_y = in_y;
     op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
     op.out.buffer = fb;
     op.out.buffer_size = s_fb_size;
@@ -238,6 +249,27 @@ esp_err_t tablet_lcd_ui_begin(void)
     s_ui_active = true;
     s_ui_shown = false;
     xSemaphoreGive(s_lock);
+    return ret;
+}
+
+esp_err_t tablet_lcd_ui_present_rows(const uint16_t *src, int y1, int y2)
+{
+    y1 = y1 < 0 ? 0 : y1;
+    y2 = y2 > TABLET_H - 1 ? TABLET_H - 1 : y2;
+    if (y2 < y1) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t ret = ESP_ERR_INVALID_STATE;
+    if (s_ui_active && s_ui_shown) {
+        /* only the changed rows, straight into the framebuffer on screen */
+        ret = ppa_to_panel_rows(src, TABLET_W, TABLET_H, y1, y2 - y1 + 1, s_fb[s_back ^ 1],
+                                0, y1, TABLET_W, y2 - y1 + 1, 16);
+    }
+    xSemaphoreGive(s_lock);
+    if (ret == ESP_ERR_INVALID_STATE && s_ui_active) {
+        return tablet_lcd_ui_present(src);      /* first picture of the session: whole screen */
+    }
     return ret;
 }
 
