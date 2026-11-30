@@ -55,6 +55,11 @@ public:
 		return list;
 	}
 #endif
+	const OSystem::GraphicsMode *getSupportedStretchModes() const override;
+	int getDefaultStretchMode() const override { return 0; }
+	bool setStretchMode(int mode) override;
+	int getStretchMode() const override;
+
 	void initSize(uint width, uint height, const Graphics::PixelFormat *format = NULL) override;
 
 	int getScreenChangeID() const override { return 0; }

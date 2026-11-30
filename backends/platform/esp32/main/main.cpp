@@ -164,15 +164,22 @@ bool OSystem_esp32::pollEvent(Common::Event &event) {
 		_was_touched=0;
 	}
 	if (ui) return false;
-	//Aspect ratio picked in the on-board menu (applied once it is closed, so that the next frame
-	//is not dropped): ScummVM's own setting, for the running game or else globally
-	int aspect=tablet_ui_take_aspect();
-	if (aspect>=0) {
+	//Picture mode picked in the on-board menu (applied once it is closed, so that the next frame is
+	//not dropped): ScummVM's own settings, for the running game or else globally
+	int pic=tablet_ui_take_picture();
+	if (pic>=0) {
 		const Common::String &dom=(g_engine && !ConfMan.getActiveDomainName().empty())
 			? ConfMan.getActiveDomainName() : Common::ConfigManager::kApplicationDomain;
-		ConfMan.setBool("aspect_ratio", aspect!=0, dom);
+		if (pic==TABLET_PICTURE_FULL) {
+			ConfMan.set("stretch_mode", "stretch", dom);
+			OSystem::setStretchMode("stretch");
+		} else {
+			ConfMan.set("stretch_mode", "fit", dom);
+			ConfMan.setBool("aspect_ratio", pic==TABLET_PICTURE_4_3, dom);
+			OSystem::setStretchMode("fit");
+			setFeatureState(OSystem::kFeatureAspectRatioCorrection, pic==TABLET_PICTURE_4_3);
+		}
 		ConfMan.flushToDisk();
-		setFeatureState(OSystem::kFeatureAspectRatioCorrection, aspect!=0);
 	}
 	if (_mousedown_queued) {
 		event.type = Common::EVENT_LBUTTONDOWN;

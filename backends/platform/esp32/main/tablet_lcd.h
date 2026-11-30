@@ -32,6 +32,10 @@ esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h);
  * Applies to tablet_lcd_present, tablet_lcd_viewport, tablet_lcd_fit and tablet_lcd_scale_to. */
 void tablet_lcd_set_aspect(bool on);
 bool tablet_lcd_get_aspect(void);
+/* Full screen: pictures are stretched to the whole screen (each axis scaled on its own, aspect
+ * ratio and aspect ratio correction ignored). Same functions as above. */
+void tablet_lcd_set_stretch(bool on);
+bool tablet_lcd_get_stretch(void);
 
 /* Where a w x h picture ends up on the landscape screen (same rule as tablet_lcd_present) */
 void tablet_lcd_viewport(int w, int h, int *ox, int *oy, int *ow, int *oh);

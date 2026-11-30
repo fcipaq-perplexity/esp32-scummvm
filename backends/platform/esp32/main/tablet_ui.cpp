@@ -54,12 +54,15 @@ static gbuffer_t s_g;
 static uint16_t *s_off;
 static int s_battery_drawn = -1;
 static bool s_otg;              /* USB storage mode: info screen, the button restarts */
-static volatile int s_aspect_req = -1;  /* aspect ratio chosen in the menu, not yet applied (-1 none) */
+static volatile int s_picture_req = -1;  /* picture mode chosen in the menu, not yet applied (-1 none) */
 
-static bool aspect_shown(void)
+/* 0 square pixels, 1 4:3, 2 full screen (TABLET_PICTURE_*) */
+static int picture_shown(void)
 {
-    const int req = s_aspect_req;
-    return req >= 0 ? req != 0 : tablet_lcd_get_aspect();
+    const int req = s_picture_req;
+    if (req >= 0) return req;
+    if (tablet_lcd_get_stretch()) return TABLET_PICTURE_FULL;
+    return tablet_lcd_get_aspect() ? TABLET_PICTURE_4_3 : TABLET_PICTURE_SQUARE;
 }
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -113,7 +116,11 @@ static void draw_button(int item)
     case UIM_ITEM_OFF: label = s_m.armed == item ? "Tap again to turn off" : "Turn off"; break;
     case UIM_ITEM_OTG: label = s_m.armed == item ? "Tap again: USB storage" : "Enable OTG"; break;
     case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
-    case UIM_ITEM_ASPECT: label = aspect_shown() ? "Aspect: 4:3" : "Aspect: square pixels"; break;
+    case UIM_ITEM_ASPECT: {
+        static const char *const names[] = { "Picture: square pixels", "Picture: 4:3", "Picture: full screen" };
+        label = names[picture_shown()];
+        break;
+    }
     default: break;
     }
     text_centered((x1 + x2) / 2, y1 + (s_m.row_h - fh) / 2, C_TEXT, label);
@@ -256,9 +263,10 @@ static void handle(uim_action_t a)
         show_row(a.item);
         break;
     case UIA_ASPECT:
-        /* ScummVM applies and saves it (main.cpp, tablet_ui_take_aspect) */
-        s_aspect_req = aspect_shown() ? 0 : 1;
-        ESP_LOGI(TAG, "Aspect ratio: %s", s_aspect_req ? "4:3" : "square pixels");
+        /* 4:3 -> full screen -> square pixels -> 4:3; ScummVM applies and saves it (main.cpp,
+           tablet_ui_take_picture) */
+        s_picture_req = (picture_shown() + 1) % 3;
+        ESP_LOGI(TAG, "Picture mode %d", s_picture_req);
         draw_row(a.item);
         show_row(a.item);
         break;
@@ -331,10 +339,10 @@ extern "C" esp_err_t tablet_ui_init(void)
     return ESP_OK;
 }
 
-extern "C" int tablet_ui_take_aspect(void)
+extern "C" int tablet_ui_take_picture(void)
 {
-    const int req = s_aspect_req;
-    if (req >= 0) s_aspect_req = -1;
+    const int req = s_picture_req;
+    if (req >= 0) s_picture_req = -1;
     return req;
 }
 

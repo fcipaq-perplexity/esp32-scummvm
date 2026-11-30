@@ -7,7 +7,7 @@
  *   [Turn off | Enable OTG]   (each only if available)
  *   [Brightness slider]
  *   [Volume slider]
- *   [Audio output | Aspect ratio]   (audio only if available)
+ *   [Audio output | Picture]   (audio only if available)
  * A row holds up to UIM_ROW_ITEMS buttons of equal width.
  *
  *  - A button acts when the finger is lifted inside it (lifting outside cancels).
@@ -39,7 +39,7 @@ enum {
     UIM_ITEM_VOLUME,
     UIM_ITEM_AUDIO,             /* toggles between speaker and headphones */
     UIM_ITEM_OTG,               /* exposes the SD card as a USB drive */
-    UIM_ITEM_ASPECT,            /* toggles 4:3 / square pixels for 320x200 games */
+    UIM_ITEM_ASPECT,            /* picture: 4:3 / full screen / square pixels */
 };
 
 enum { UIM_HAS_OFF = 1, UIM_HAS_AUDIO = 2, UIM_HAS_OTG = 4, UIM_HAS_ASPECT = 8 };
@@ -55,7 +55,7 @@ enum {
     UIA_AUDIO,          /* toggle speaker / headphones, redraw the row */
     UIA_OTG,            /* enter USB storage mode */
     UIA_CLOSE,          /* idle timeout */
-    UIA_ASPECT,         /* toggle the aspect ratio correction, redraw the row */
+    UIA_ASPECT,         /* next picture mode, redraw the row */
 };
 
 typedef struct { int kind; int item; int value; } uim_action_t;

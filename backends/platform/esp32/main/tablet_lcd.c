@@ -114,6 +114,19 @@ bool tablet_lcd_get_aspect(void)
     return s_aspect;
 }
 
+/* Full screen: every picture stretched to the whole screen, aspect ratio ignored */
+static volatile bool s_stretch;
+
+void tablet_lcd_set_stretch(bool on)
+{
+    s_stretch = on;
+}
+
+bool tablet_lcd_get_stretch(void)
+{
+    return s_stretch;
+}
+
 static bool aspect_applies(int w, int h)
 {
     return s_aspect && (h == 200 || h == 400) && w * 3 > h * 4;
@@ -129,7 +142,9 @@ static void fit_scales(int w, int h, int dw, int dh, int *ox, int *oy, int *ow, 
     }
     int sx = dw * 16 / w;
     int sy = dh * 16 / h;
-    if (aspect_applies(w, h)) {
+    if (s_stretch) {
+        /* each axis on its own */
+    } else if (aspect_applies(w, h)) {
         /* rows 1.2x as high as the columns are wide: 320x200 shows as 320x240 */
         if (sy * 5 > sx * 6) {
             sy = sx * 6 / 5;            /* width limited */

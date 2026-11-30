@@ -69,6 +69,9 @@ Aspect ratio correction: 320x200 and 640x400 games were made for 4:3 monitors wi
 than wide. With ScummVM's "Aspect ratio correction" on (its default; Options, Graphics, globally or
 per game, or the Aspect button of the on-board menu) they are shown 4:3, 960x712 (the PPA scales
 columns x3 and rows x3.5625, its steps are 1/16). Off, the pixels are square: 1140x712.
+ScummVM's stretch mode "Stretch to screen" (Options, Graphics; "Fit to screen" is the default)
+fills the whole screen with every game, aspect ratio ignored (320x200: 1280x712, the 1/16 steps
+leave 4 lines at the top and bottom).
 
 Touching the screen moves the mouse and clicks. Two fingers bring up the onscreen keyboard.
 
@@ -85,9 +88,10 @@ battery level and has:
   file system), so unsaved progress is lost, as with Turn off.
 * **Brightness** and **Volume** sliders.
 * **Audio**: speaker or headphones.
-* **Aspect**: 4:3 or square pixels for 320x200 / 640x400 games. This is ScummVM's "Aspect ratio
-  correction" setting: in a game it is saved for that game, in the launcher as the global default
-  (`scummvm.ini`). Applied when the menu closes.
+* **Picture**: cycles 4:3 -> full screen -> square pixels. 4:3 and square pixels are ScummVM's
+  "Aspect ratio correction" on and off (only 320x200 / 640x400 games differ), full screen is the
+  stretch mode "Stretch to screen". In a game they are saved for that game, in the launcher as the
+  global default (`scummvm.ini`). Applied when the menu closes.
 
 The menu closes by itself after 30 s without touch (`CONFIG_TABLET_UI_TIMEOUT_S`). Settings are
 saved to `/settings.dat` on the SD card when a slider is released and when the menu closes.

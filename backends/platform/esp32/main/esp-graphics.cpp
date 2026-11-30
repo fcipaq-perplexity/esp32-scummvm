@@ -74,6 +74,31 @@ void EspGraphicsManager::setFeatureState(OSystem::Feature f, bool enable) {
 	}
 }
 
+//"fit": aspect ratio kept, black bars (default); "stretch": whole screen (on-board menu: full screen)
+static const OSystem::GraphicsMode s_stretchModes[] = {
+	{"fit", "Fit to screen", 0},
+	{"stretch", "Stretch to screen", 1},
+	{nullptr, nullptr, 0}
+};
+
+const OSystem::GraphicsMode *EspGraphicsManager::getSupportedStretchModes() const {
+	return s_stretchModes;
+}
+
+bool EspGraphicsManager::setStretchMode(int mode) {
+	if (mode!=0 && mode!=1) return false;
+	if (tablet_lcd_get_stretch()!=(mode==1)) {
+		tablet_lcd_set_stretch(mode==1);
+		if (_surf[_cur_fb].w>0) _dirty[_cur_fb]=Common::Rect(0, 0, _surf[_cur_fb].w, _surf[_cur_fb].h);
+		_overlayDirty=true;
+	}
+	return true;
+}
+
+int EspGraphicsManager::getStretchMode() const {
+	return tablet_lcd_get_stretch() ? 1 : 0;
+}
+
 bool EspGraphicsManager::getFeatureState(OSystem::Feature f) const {
 	if (f==OSystem::kFeatureAspectRatioCorrection) return tablet_lcd_get_aspect();
 	return false;
