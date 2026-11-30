@@ -106,8 +106,6 @@ static void draw_button(int item)
     case UIM_ITEM_OFF: label = s_m.armed == item ? "Tap again to turn off" : "Turn off"; break;
     case UIM_ITEM_OTG: label = s_m.armed == item ? "Tap again: USB storage" : "Enable OTG"; break;
     case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
-    case UIM_ITEM_ESC: label = "Skip (Esc)"; break;
-    case UIM_ITEM_GMM: label = "ScummVM menu"; break;
     default: break;
     }
     text_centered((x1 + x2) / 2, y1 + (s_m.row_h - fh) / 2, C_TEXT, label);
@@ -168,17 +166,6 @@ static void show_row(int item)
     int x1, y1, x2, y2;
     uim_row_rect(&s_m, uim_find(&s_m, item, NULL), &x1, &y1, &x2, &y2);
     show_rows(y1, y2);
-}
-
-/* Action for the game, taken by main.cpp after the menu closed */
-static volatile int s_game_action = TABLET_UI_ACTION_NONE;
-
-extern "C" int tablet_ui_take_game_action(void)
-{
-    if (s_open) return TABLET_UI_ACTION_NONE;
-    const int a = s_game_action;
-    s_game_action = TABLET_UI_ACTION_NONE;
-    return a;
 }
 
 static void ui_close(void)
@@ -248,11 +235,7 @@ static void handle(uim_action_t a)
         draw_row(a.item);
         show_row(a.item);
         break;
-    case UIA_ESC:
-    case UIA_GMM:
-        s_game_action = a.kind == UIA_ESC ? TABLET_UI_ACTION_ESC : TABLET_UI_ACTION_MAINMENU;
-        ui_close();
-        break;
+
     case UIA_SAVE:
         tablet_settings_save();
         break;

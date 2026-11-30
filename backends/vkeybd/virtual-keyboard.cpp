@@ -34,11 +34,38 @@
 #include "common/config-manager.h"
 #include "common/textconsole.h"
 #include "common/compression/unzip.h"
+#include "common/events.h"
+#include "common/queue.h"
 
 #define KEY_START_CHAR ('[')
 #define KEY_END_CHAR (']')
 
 namespace Common {
+
+/**
+ * Event source for the keys typed on the virtual keyboard. Unlike EventManager::pushEvent()
+ * (an artificial event source, never mapped), it lets the keymapper map the keys like those of a
+ * real keyboard, so engines that only react to keymapper actions (e.g. "Exit cutscene" on Esc in
+ * AGOS) get them. Keys without a mapping reach the engine unchanged.
+ */
+class VirtualKeyboardEventSource : public EventSource {
+public:
+	void addEvent(const Event &evt) { _queue.push(evt); }
+	bool pollEvent(Event &evt) override {
+		if (_queue.empty())
+			return false;
+		evt = _queue.pop();
+		return true;
+	}
+	bool allowMapping() const override { return true; }
+private:
+	Queue<Event> _queue;
+};
+
+// Owned by the event dispatcher it is registered with (autoFree)
+static VirtualKeyboardEventSource *s_vkEventSource = nullptr;
+static EventDispatcher *s_vkEventDispatcher = nullptr;
+
 
 VirtualKeyboard::VirtualKeyboard() :
 		_currentMode(nullptr),
@@ -262,14 +289,27 @@ void VirtualKeyboard::show() {
 		EventManager *eventMan = _system->getEventManager();
 		assert(eventMan);
 
-		// push keydown & keyup events into the event manager
+		// queue keydown & keyup events in a mappable event source, so the keymapper treats them
+		// like a real keyboard (see VirtualKeyboardEventSource)
+		EventDispatcher *dispatcher = eventMan->getEventDispatcher();
+		if (dispatcher && dispatcher != s_vkEventDispatcher) {
+			s_vkEventSource = new VirtualKeyboardEventSource();
+			dispatcher->registerSource(s_vkEventSource, true);
+			s_vkEventDispatcher = dispatcher;
+		}
 		Event evt;
 		while (!_keyQueue.empty()) {
 			evt.kbd = _keyQueue.pop();
 			evt.type = EVENT_KEYDOWN;
-			eventMan->pushEvent(evt);
+			if (s_vkEventSource)
+				s_vkEventSource->addEvent(evt);
+			else
+				eventMan->pushEvent(evt);
 			evt.type = EVENT_KEYUP;
-			eventMan->pushEvent(evt);
+			if (s_vkEventSource)
+				s_vkEventSource->addEvent(evt);
+			else
+				eventMan->pushEvent(evt);
 		}
 	} else {
 		_keyQueue.clear();

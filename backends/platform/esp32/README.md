@@ -79,10 +79,6 @@ battery level and has:
   restarts. The card cannot be shared while a game runs (the PC and ScummVM would both write the FAT
   file system), so unsaved progress is lost, as with Turn off.
 * **Brightness** and **Volume** sliders.
-* **Skip (Esc)**: closes the menu and sends the Esc key to the game (skips cutscenes in most
-  games; there is no keyboard).
-* **ScummVM menu**: closes the menu and opens the ScummVM global menu (save, load, options, quit;
-  Ctrl+F5 on a PC).
 * **Audio**: speaker or headphones.
 
 The menu closes by itself after 30 s without touch (`CONFIG_TABLET_UI_TIMEOUT_S`). Settings are

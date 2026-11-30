@@ -13,13 +13,7 @@
 extern "C" {
 #endif
 
-enum { TABLET_UI_ACTION_NONE = 0, TABLET_UI_ACTION_ESC, TABLET_UI_ACTION_MAINMENU };
-
 esp_err_t tablet_ui_init(void);
-
-/* Action chosen in the menu for the game ("Skip (Esc)", "ScummVM menu"); returned once, after
- * the menu has closed. */
-int tablet_ui_take_game_action(void);
 void tablet_ui_toggle(void);
 bool tablet_ui_active(void);
 

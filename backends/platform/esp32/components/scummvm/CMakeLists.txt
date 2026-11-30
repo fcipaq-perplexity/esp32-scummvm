@@ -72,7 +72,8 @@ externalproject_add(scummvm_build
 		COMMAND export ESP32_PNGCONF_CFLAGS=-I${SCUMMVM_PNGCONF_DIR}
 		COMMAND ./configure --host=esp32 --enable-vkeybd --disable-libcurl --disable-freetype2 --disable-all-engines ${ENGINE_SW}
 	BUILD_IN_SOURCE 1
-	BUILD_ALWAYS 0
+	# make is incremental; without this, changes to ScummVM sources would not be rebuilt
+	BUILD_ALWAYS 1
 	BUILD_COMMAND make -j -C "${SCUMMVM_DIR}" libs
 	BUILD_BYPRODUCTS ${LIBS}
 	INSTALL_COMMAND ""

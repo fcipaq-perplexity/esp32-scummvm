@@ -92,7 +92,6 @@ private:
 	Common::Point _last_mouse_pos;
 	int64_t _last_ts_time_us;
 	bool _ui_was_active;
-	bool _esc_up_pending;
 	PauseToken _ui_pause;
 };
 
@@ -103,7 +102,6 @@ OSystem_esp32::OSystem_esp32(bool silenceLogs) :
 	_was_touched = 0;
 	_mousedown_queued = false;
 	_ui_was_active = false;
-	_esc_up_pending = false;
 }
 
 OSystem_esp32::~OSystem_esp32() {
@@ -158,25 +156,6 @@ bool OSystem_esp32::pollEvent(Common::Event &event) {
 		_was_touched=0;
 	}
 	if (ui) return false;
-
-	//"Skip (Esc)" / "ScummVM menu" from the on-board menu (no keyboard on the tablet)
-	if (_esc_up_pending) {
-		_esc_up_pending=false;
-		event.type=Common::EVENT_KEYUP;
-		event.kbd=Common::KeyState(Common::KEYCODE_ESCAPE, Common::ASCII_ESCAPE);
-		return true;
-	}
-	int action=tablet_ui_take_game_action();
-	if (action==TABLET_UI_ACTION_ESC) {
-		_esc_up_pending=true;
-		event.type=Common::EVENT_KEYDOWN;
-		event.kbd=Common::KeyState(Common::KEYCODE_ESCAPE, Common::ASCII_ESCAPE);
-		return true;
-	} else if (action==TABLET_UI_ACTION_MAINMENU) {
-		event.type=Common::EVENT_MAINMENU;
-		return true;
-	}
-
 	if (_mousedown_queued) {
 		event.type = Common::EVENT_LBUTTONDOWN;
 		_mousedown_queued=false;
