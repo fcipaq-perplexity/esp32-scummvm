@@ -16,6 +16,13 @@ The board definitions (ESP Board Manager), the modified `esp_lcd` driver and the
 library are copied from esp_extended_screen into `components/`. The `esp_lcd` override only works
 with ESP-IDF v6.0.x.
 
+Ready-made images
+-----------------
+
+`artifacts/` holds a zip for board v1.2 with the flashable images and the SD card support files,
+and `artifacts/HOWTO.md` explains how to flash it. After a build, `./make_artifacts.sh [board]`
+(ESP-IDF environment loaded) packs a new zip into `artifacts/`.
+
 Building
 --------
 
