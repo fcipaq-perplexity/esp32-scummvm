@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "tablet_audio.h"
+#include "tablet_boot.h"
 #include "tablet_hw.h"
 #include "tablet_lcd.h"
 #include "tablet_otg.h"
@@ -54,6 +55,8 @@ static gbuffer_t s_g;
 static uint16_t *s_off;
 static int s_battery_drawn = -1;
 static bool s_otg;              /* USB storage mode: info screen, the button restarts */
+static char s_other_name[32];    /* project name of the other firmware, "" if its slot is empty */
+extern "C" void scummvm_stop_tasks(void);
 static volatile int s_picture_req = -1;  /* picture mode chosen in the menu, not yet applied (-1 none) */
 
 /* 0 square pixels, 1 4:3, 2 full screen (TABLET_PICTURE_*) */
@@ -115,6 +118,7 @@ static void draw_button(int item)
     switch (item) {
     case UIM_ITEM_OFF: label = s_m.armed == item ? "Tap again to turn off" : "Turn off"; break;
     case UIM_ITEM_OTG: label = s_m.armed == item ? "Tap again: USB storage" : "Enable OTG"; break;
+    case UIM_ITEM_SWITCH: label = s_m.armed == item ? "Tap again: restart" : "Other firmware"; break;
     case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
     case UIM_ITEM_ASPECT: {
         static const char *const names[] = { "Picture: square pixels", "Picture: 4:3", "Picture: full screen" };
@@ -202,6 +206,7 @@ static void ui_open(void)
     if (tablet_audio_available()) flags |= UIM_HAS_AUDIO;
     if (tablet_otg_available()) flags |= UIM_HAS_OTG;
     flags |= UIM_HAS_ASPECT;
+    if (tablet_boot_other(s_other_name, sizeof(s_other_name))) flags |= UIM_HAS_SWITCH;
     uim_init(&s_m, TABLET_W, TABLET_H, flags, st->brightness, st->volume,
              (uint32_t)CONFIG_TABLET_UI_TIMEOUT_S * 1000u, now_ms());
     draw_page();
@@ -281,6 +286,29 @@ static void handle(uim_action_t a)
         } else {
             snprintf(msg, sizeof(msg), "USB storage mode failed: %s\n\nPress the button to restart.", esp_err_to_name(ret));
         }
+        tablet_ui_boot_text(msg);
+        break;
+    }
+    case UIA_SWITCH: {
+        /* like the USB storage mode: ScummVM is stopped for good, the button restarts */
+        s_otg = true;
+        char msg[192];
+        if (!s_other_name[0]) {
+            snprintf(msg, sizeof(msg), "There is no firmware in the other slot.\n\nPress the button to restart.");
+            tablet_ui_boot_text(msg);
+            break;
+        }
+        snprintf(msg, sizeof(msg), "Starting %s...", s_other_name);
+        tablet_ui_boot_text(msg);
+        tablet_settings_save();
+        scummvm_stop_tasks();
+        esp_err_t ret = tablet_boot_select_other();
+        if (ret == ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            esp_restart();
+        }
+        snprintf(msg, sizeof(msg), "Cannot start %s: %s\n\nPress the button to restart.", s_other_name,
+                 esp_err_to_name(ret));
         tablet_ui_boot_text(msg);
         break;
     }

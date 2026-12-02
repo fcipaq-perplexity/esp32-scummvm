@@ -4,7 +4,7 @@
  * state (finger, slider values, armed buttons, idle timer). It draws nothing.
  *
  * Rows from top to bottom below a header (battery):
- *   [Turn off | Enable OTG]   (each only if available)
+ *   [Turn off | Enable OTG | Other firmware]   (each only if available)
  *   [Brightness slider]
  *   [Volume slider]
  *   [Audio output | Picture]   (audio only if available)
@@ -12,7 +12,7 @@
  *
  *  - A button acts when the finger is lifted inside it (lifting outside cancels).
  *  - A slider follows the finger while it is down; the value is saved when the finger is lifted.
- *  - "Turn off" and "Enable OTG" need a second tap within UIM_ARM_MS; any other touch or the
+ *  - "Turn off", "Enable OTG" and "Other firmware" need a second tap within UIM_ARM_MS; any other touch or the
  *    timeout disarms them.
  *  - The menu closes after `timeout_ms` without touch (0 = never), but not while a finger is down.
  * Times are milliseconds of any free running clock, compared with wrap-around arithmetic.
@@ -40,9 +40,10 @@ enum {
     UIM_ITEM_AUDIO,             /* toggles between speaker and headphones */
     UIM_ITEM_OTG,               /* exposes the SD card as a USB drive */
     UIM_ITEM_ASPECT,            /* picture: 4:3 / full screen / square pixels */
+    UIM_ITEM_SWITCH,            /* boots the firmware in the other OTA partition */
 };
 
-enum { UIM_HAS_OFF = 1, UIM_HAS_AUDIO = 2, UIM_HAS_OTG = 4, UIM_HAS_ASPECT = 8 };
+enum { UIM_HAS_OFF = 1, UIM_HAS_AUDIO = 2, UIM_HAS_OTG = 4, UIM_HAS_ASPECT = 8, UIM_HAS_SWITCH = 16 };
 enum { UIM_DOWN = 1, UIM_MOVE = 2, UIM_UP = 3 };
 
 enum {
@@ -56,6 +57,7 @@ enum {
     UIA_OTG,            /* enter USB storage mode */
     UIA_CLOSE,          /* idle timeout */
     UIA_ASPECT,         /* next picture mode, redraw the row */
+    UIA_SWITCH,         /* boot the other firmware */
 };
 
 typedef struct { int kind; int item; int value; } uim_action_t;
@@ -99,6 +101,7 @@ static inline void uim_init(uim_t *m, int w, int h, int flags, int bright, int v
     int r[UIM_ROW_ITEMS], n = 0;
     if (flags & UIM_HAS_OFF) r[n++] = UIM_ITEM_OFF;
     if (flags & UIM_HAS_OTG) r[n++] = UIM_ITEM_OTG;
+    if (flags & UIM_HAS_SWITCH) r[n++] = UIM_ITEM_SWITCH;
     uim_add_row(m, r, n);
     r[0] = UIM_ITEM_BRIGHT;
     uim_add_row(m, r, 1);
@@ -125,7 +128,10 @@ static inline void uim_init(uim_t *m, int w, int h, int flags, int bright, int v
     m->timeout_ms = timeout_ms;
 }
 
-static inline int uim_needs_second_tap(int item) { return item == UIM_ITEM_OFF || item == UIM_ITEM_OTG; }
+static inline int uim_needs_second_tap(int item)
+{
+    return item == UIM_ITEM_OFF || item == UIM_ITEM_OTG || item == UIM_ITEM_SWITCH;
+}
 static inline int uim_is_slider(int item) { return item == UIM_ITEM_BRIGHT || item == UIM_ITEM_VOLUME; }
 
 /* Row of an item and its position in the row; -1 if it is not shown */
@@ -283,7 +289,7 @@ static inline uim_action_t uim_event(uim_t *m, int phase, int x, int y, uint32_t
     if (uim_needs_second_tap(it)) {
         if (m->armed == it && (int32_t)(now - m->armed_until) < 0) {
             m->armed = -1;
-            return uim_act(it == UIM_ITEM_OFF ? UIA_POWER_OFF : UIA_OTG, it, 0);
+            return uim_act(it == UIM_ITEM_OFF ? UIA_POWER_OFF : (it == UIM_ITEM_OTG ? UIA_OTG : UIA_SWITCH), it, 0);
         }
         m->armed = it;
         m->armed_until = now + UIM_ARM_MS;

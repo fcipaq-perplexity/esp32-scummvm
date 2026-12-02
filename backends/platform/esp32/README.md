@@ -41,7 +41,15 @@ cd backends/platform/esp32
 `build_board.sh` regenerates the Board Manager code for the board (`idf.py bmgr -b <board>`) and
 builds it in its own directory `build_<board>` with its own `sdkconfig.<board>`, so both boards can
 be built side by side. The images are in `build_<board>/`: `bootloader/bootloader.bin` at 0x2000,
-`partition_table/partition-table.bin` at 0xA000 and `scummvm.bin` at 0x10000.
+`partition_table/partition-table.bin` at 0xA000, `ota_data_initial.bin` at 0xF000 and
+`scummvm.bin` at 0x20000.
+
+The flash (`partitions.csv`) has two app slots: ota_0 (0x20000, 13696 KiB) for ScummVM and ota_1
+(0xD80000, 2560 KiB) for a second firmware such as esp_extended_screen, built with the same
+partition table (`CONFIG_PARTITION_TABLE_OFFSET=0xA000`, same `partitions.csv`) and the same chip
+revision settings, since it is started by this bootloader. "Other firmware" in the on-board menu
+makes the other slot the boot slot (`esp_ota_set_boot_partition()`, which verifies the image) and
+restarts; NVS is shared by both.
 
 If you change a board's `sdkconfig.defaults.board`, delete its `sdkconfig.<board>`: options that
 already exist there are not overwritten by the defaults. ScummVM itself is configured and built
@@ -95,6 +103,9 @@ battery level and has:
   file system), so unsaved progress is lost, as with Turn off.
 * **Brightness** and **Volume** sliders.
 * **Audio**: speaker or headphones.
+* **Other firmware** (only with a second app slot): tap twice to stop ScummVM and boot the
+  firmware in the other slot (e.g. esp_extended_screen). If the slot is empty or the image is
+  invalid, a message says so and the button restarts ScummVM.
 * **Picture**: cycles 4:3 -> full screen -> square pixels. 4:3 and square pixels are ScummVM's
   "Aspect ratio correction" on and off (only 320x200 / 640x400 games differ), full screen is the
   stretch mode "Stretch to screen". In a game they are saved for that game, in the launcher as the
