@@ -6,6 +6,19 @@
 CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
 CONFIG_ESP32P4_REV_MIN_0=y
 
+# Power as on board v1.2: PWR_EN (GPIO 20) held high from the 2nd stage bootloader on (its pull-up
+# does not keep the board on), power button on GPIO 21 (on-board menu, held 6 s: forced power off by
+# PWR_EN low). There is no BTN_ST_DIS line; GPIO 30 is PCLK here.
+CONFIG_TABLET_BOOT_POWER_HOLD_GPIO=20
+CONFIG_TABLET_BOOT_POWER_OFF_GPIO=-1
+CONFIG_TABLET_POWER_HOLD_GPIO=20
+CONFIG_TABLET_POWER_HOLD_DRIVE=y
+CONFIG_TABLET_POWER_OFF_GPIO=-1
+CONFIG_TABLET_MENU_BUTTON_GPIO=21
+# Battery: ADC on GPIO 23, charge status on GPIO 22. No audio.
+CONFIG_TABLET_BATTERY=y
+CONFIG_TABLET_AUDIO=n
+
 CONFIG_SPIRAM=y
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 # no secondary console (IDF default would mirror the app log to USB Serial/JTAG)

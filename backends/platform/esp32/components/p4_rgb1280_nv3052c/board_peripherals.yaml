@@ -13,16 +13,15 @@ peripherals:
       duty_resolution: LEDC_TIMER_8_BIT
       duty: 0
 
-  # TODO (touch + audio): I2C bus for the GT911 touch controller and the audio codec.
-  # Pins are not known yet. The test firmware enabled the internal pull-ups,
-  # so check whether the board has external pull-ups before finalizing.
-  # - name: i2c_master
-  #   type: i2c
-  #   role: master
-  #   config:
-  #     port: 0
-  #     pins:
-  #       sda: TBD
-  #       scl: TBD
+  # I2C bus of the GT911 touch controller (same pins as board v1.2)
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: 0
+      pins:
+        sda: 28
+        scl: 27
+      enable_internal_pullup: true
 
-  # TODO (audio): I2S peripherals (i2s_audio_out / i2s_audio_in) and PA enable GPIO.
+  # No audio on this board.

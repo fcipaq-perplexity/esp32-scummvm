@@ -10,7 +10,7 @@ used in landscape (1280x720):
 | Board definition | Board | Console | Used hardware |
 |---|---|---|---|
 | `p4_rgb1280_nv3052c_v1_2` | board v1.2 | USB CDC-ACM on the high-speed USB port (bootloader: UART0, GPIO 37 / 38) | display, touch (GT911), SD card, I2S audio, battery, menu button, power off |
-| `p4_rgb1280_nv3052c` | dev board (bring-up) | UART0 (GPIO 37 / 38) | display, SD card |
+| `p4_rgb1280_nv3052c` | dev board (prototype) | UART0 (GPIO 37 / 38) | display, touch (GT911), SD card, battery, power button (menu), power hold (no audio, no USB; Turn off = PWR_EN low) |
 
 The board definitions (ESP Board Manager), the modified `esp_lcd` driver and the `ui_gfx` graphics
 library are copied from esp_extended_screen into `components/`. The `esp_lcd` override only works

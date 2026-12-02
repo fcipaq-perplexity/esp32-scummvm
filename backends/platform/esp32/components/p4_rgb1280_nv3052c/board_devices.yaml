@@ -4,12 +4,26 @@ devices:
   # Panel supply: LDO channel of the P4. The application initialises this device by name before
   # Wi-Fi starts (it is skipped on boards without a device called panel_power).
   # Implemented in panel_power.c (CUSTOM_DEVICE_IMPLEMENT).
+  # pwr_en_gpio: PWR_EN of the main regulator (GPIO 20). It is held high by the 2nd stage bootloader
+  # and the application (CONFIG_TABLET_BOOT_POWER_HOLD_GPIO / CONFIG_TABLET_POWER_HOLD_DRIVE), as on
+  # board v1.2: the pull-up on PWR_EN does not keep the board on.
+  # The GT911 touch controller is reset here (RST GPIO 29, INT GPIO 26, INT low = I2C address 0x5D):
+  # the Board Manager probes its address before the driver resets it.
   - name: panel_power
     type: custom
     config:
       ldo_chan_id: 4          # LDO_VO4 at 3.3 V
       ldo_voltage_mv: 3300
+      pwr_en_gpio: 20
+      pwr_en_level: 1         # level that keeps the board powered
+      spi_sck_gpio: -1        # SPI lines not parked on this board
+      spi_mosi_gpio: -1
+      touch_rst_gpio: 29      # GT911 reset, same pins as lcd_touch
+      touch_int_gpio: 26
       settle_ms: 200          # wait for the rail to settle
+      rst_gpio: -1            # lcd_spi_init gives the reset pulse
+      rst_low_ms: 150
+      rst_wait_ms: 150
 
   # 9-bit bit-banged SPI init of the NV3052C.
   # Implemented in lcd_spi_init.c (CUSTOM_DEVICE_IMPLEMENT).
@@ -93,33 +107,30 @@ devices:
     peripherals:
       - ledc_name: ledc_backlight
 
-  # ---------------------------------------------------------------------------
-  # TODO: touch (GT911). Left out until the I2C/INT/RST pins are known.
-  # The app only enables HID touch when a device named lcd_touch exists.
-  # Note: the panel orientation is set via MADCTL (0x36 = 0x0A), so mirror_x/mirror_y
-  # probably need tuning.
-  # ---------------------------------------------------------------------------
-  # - name: lcd_touch
-  #   chip: gt911
-  #   type: lcd_touch
-  #   sub_type: i2c
-  #   version: default
-  #   dependencies:
-  #     espressif/esp_lcd_touch_gt911: "*"
-  #   config:
-  #     io_i2c_config:
-  #       lcd_cmd_bits: 16
-  #     touch_config:
-  #       x_max: 720
-  #       y_max: 1280
-  #       rst_gpio_num: TBD
-  #       int_gpio_num: TBD
-  #       flags:
-  #         mirror_x: false
-  #         mirror_y: false
-  #   peripherals:
-  #     - i2c_name: i2c_master
-  #       i2c_addr: [0xBA, 0x28]   # GT911 8-bit addresses (7-bit 0x5D / 0x14)
+  # GT911 touch controller, same as board v1.2: I2C bus i2c_master (SDA GPIO 28, SCL GPIO 27),
+  # RST GPIO 29, INT GPIO 26. Factory function in setup_device.c.
+  - name: lcd_touch
+    chip: gt911
+    type: lcd_touch
+    sub_type: i2c
+    version: default
+    dependencies:
+      espressif/esp_lcd_touch_gt911: "*"
+    config:
+      io_i2c_config:
+        lcd_cmd_bits: 16
+      touch_config:
+        x_max: 720
+        y_max: 1280
+        rst_gpio_num: 29
+        int_gpio_num: 26
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: [0xBA, 0x28]
 
   # ---------------------------------------------------------------------------
   # TODO: audio. Left out until the codec, I2C/I2S pins and PA enable are known.

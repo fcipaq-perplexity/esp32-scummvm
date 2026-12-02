@@ -59,23 +59,29 @@ void tablet_power_hold(void)
 
 bool tablet_can_power_off(void)
 {
-    return CONFIG_TABLET_POWER_OFF_GPIO >= 0;
+    return CONFIG_TABLET_POWER_OFF_GPIO >= 0 || (CONFIG_TABLET_POWER_HOLD_GPIO >= 0 && CONFIG_TABLET_POWER_HOLD_DRIVE);
 }
 
 void tablet_power_off(void)
 {
 #if CONFIG_TABLET_POWER_OFF_GPIO >= 0
+    /* board v1.2: BTN_ST_DIS high */
     ESP_LOGI(TAG, "Turning off: GPIO %d high", CONFIG_TABLET_POWER_OFF_GPIO);
     float_pin(CONFIG_TABLET_POWER_OFF_GPIO);
     gpio_set_level(CONFIG_TABLET_POWER_OFF_GPIO, 1);
     gpio_set_direction(CONFIG_TABLET_POWER_OFF_GPIO, GPIO_MODE_OUTPUT);
-    /* The pin stays high. Do not return to normal operation, even if powered externally. */
+#elif CONFIG_TABLET_POWER_HOLD_GPIO >= 0 && CONFIG_TABLET_POWER_HOLD_DRIVE
+    /* no turn-off line (dev board): release the regulator, PWR_EN low */
+    ESP_LOGI(TAG, "Turning off: GPIO %d low", CONFIG_TABLET_POWER_HOLD_GPIO);
+    gpio_set_level(CONFIG_TABLET_POWER_HOLD_GPIO, 0);
+#else
+    ESP_LOGW(TAG, "This board cannot switch itself off");
+    return;
+#endif
+    /* Do not return to normal operation, even if powered externally */
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
-#else
-    ESP_LOGW(TAG, "This board cannot switch itself off");
-#endif
 }
 
 /* ---- Battery ------------------------------------------------------------------------------ */
