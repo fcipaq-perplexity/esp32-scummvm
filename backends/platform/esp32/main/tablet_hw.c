@@ -45,7 +45,11 @@ void tablet_power_hold(void)
 #if CONFIG_TABLET_POWER_OFF_GPIO >= 0
     float_pin(CONFIG_TABLET_POWER_OFF_GPIO);
 #endif
-#if CONFIG_TABLET_POWER_HOLD_GPIO >= 0
+#if CONFIG_TABLET_POWER_HOLD_GPIO >= 0 && !CONFIG_TABLET_POWER_HOLD_DRIVE
+    /* PWR_EN floats on the board's pull-up: the power button's long press can pull it low */
+    float_pin(CONFIG_TABLET_POWER_HOLD_GPIO);
+    ESP_LOGI(TAG, "Power enable GPIO %d floating", CONFIG_TABLET_POWER_HOLD_GPIO);
+#elif CONFIG_TABLET_POWER_HOLD_GPIO >= 0
     /* Preload the output latch before the driver is enabled, so the pin never glitches low */
     gpio_set_level(CONFIG_TABLET_POWER_HOLD_GPIO, 1);
     gpio_set_direction(CONFIG_TABLET_POWER_HOLD_GPIO, GPIO_MODE_OUTPUT);

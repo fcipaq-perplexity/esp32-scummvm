@@ -59,10 +59,21 @@ menu "ScummVM tablet"
             high and the power hold GPIO low; if the board still runs (USB power) it restarts.
 
     config TABLET_POWER_HOLD_GPIO
-        int "GPIO that keeps the board powered (driven high at boot, -1 = none)"
+        int "Power enable GPIO, PWR_EN of the main regulator (-1 = none)"
         default 20 if ESP_BOARD_P4_RGB1280_NV3052C_V1_2
         default -1
         range -1 54
+        help
+            Driven low by the forced power off (button held, CONFIG_TABLET_FORCE_OFF_S). At boot it
+            is left floating (board pull-up keeps the power on) unless TABLET_POWER_HOLD_DRIVE.
+
+    config TABLET_POWER_HOLD_DRIVE
+        bool "Drive the power enable GPIO high to keep the board powered"
+        default n
+        help
+            Off: the pin floats and the board's pull-up keeps the regulator on, so the hardware
+            long press of the power button (a transistor pulling PWR_EN to ground) can switch the
+            board off. On: the pin is driven high, which overrides that long press.
 
     config TABLET_POWER_OFF_GPIO
         int "GPIO driven high by Turn off (-1 = none)"

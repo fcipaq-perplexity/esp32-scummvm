@@ -9,9 +9,10 @@ CONFIG_ESP32P4_REV_MIN_0=y
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
 
-# Hold the power (GPIO 20) from the 2nd stage bootloader on, the 12 MiB image takes ~2 s to load;
-# GPIO 30 (power off latch) stays floating
-CONFIG_TABLET_BOOT_POWER_HOLD_GPIO=20
+# PWR_EN (GPIO 20) is not driven (was: held high from the 2nd stage bootloader on): it floats on the
+# board's pull-up, so the long press of the power button can pull it low. GPIO 30 (power off latch)
+# stays floating.
+CONFIG_TABLET_BOOT_POWER_HOLD_GPIO=-1
 CONFIG_TABLET_BOOT_POWER_OFF_GPIO=30
 
 # PSRAM
