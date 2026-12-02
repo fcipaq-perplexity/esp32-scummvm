@@ -20,22 +20,22 @@ USB-C port of the board is the high-speed USB port (console and OTG) and cannot 
 3. In the `firmware` folder run (replace the port, e.g. `COM5` on Windows):
 
 ```bash
-python -m esptool --chip esp32p4 -p /dev/ttyUSB0 -b 460800 --before default-reset --after hard-reset write-flash --flash-mode dio --flash-freq 40m --flash-size 16MB 0x2000 bootloader.bin 0xA000 partition-table.bin 0xF000 ota_data_initial.bin 0x20000 scummvm.bin
+python -m esptool --chip esp32p4 -p /dev/ttyUSB0 -b 460800 --before default-reset --after hard-reset write-flash --flash-mode dio --flash-freq 40m --flash-size 16MB 0x2000 bootloader.bin 0xA000 partition-table.bin 0xB000 ota_data_initial.bin 0x10000 scummvm.bin
 ```
 
 | Address | File |
 |---|---|
 | 0x2000 | bootloader.bin |
 | 0xA000 | partition-table.bin |
-| 0xF000 | ota_data_initial.bin (boots ScummVM) |
-| 0x20000 | scummvm.bin (slot ota_0) |
+| 0xB000 | ota_data_initial.bin (boots ScummVM) |
+| 0x10000 | scummvm.bin (slot ota_0) |
 | 0xD80000 | optional second firmware, e.g. esp_extended_screen (slot ota_1, max. 2560 KiB) |
 
 The flash has two app slots. "Other firmware" in the on-board menu (tap twice) boots the image in
 ota_1; that firmware switches back the same way. Flash a second firmware on its own with
 `python -m esptool --chip esp32p4 -p /dev/ttyUSB0 write-flash 0xD80000 <its app>.bin`; it must be built
-with the same partition table (`partitions.csv`, table at 0xA000). Older images had a single app at
-0x10000: when updating from one of them, flash all four files once.
+with the same partition table (`partitions.csv`, table at 0xA000). Images before the two app slots had
+no otadata: when updating from one of them, flash all four files once.
 
 Flash settings: DIO, 40 MHz, 16 MB. Without Python, the browser flasher
 <https://espressif.github.io/esptool-js/> (Chrome/Edge) works with the same files and addresses.

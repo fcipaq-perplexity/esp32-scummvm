@@ -41,15 +41,16 @@ cd backends/platform/esp32
 `build_board.sh` regenerates the Board Manager code for the board (`idf.py bmgr -b <board>`) and
 builds it in its own directory `build_<board>` with its own `sdkconfig.<board>`, so both boards can
 be built side by side. The images are in `build_<board>/`: `bootloader/bootloader.bin` at 0x2000,
-`partition_table/partition-table.bin` at 0xA000, `ota_data_initial.bin` at 0xF000 and
-`scummvm.bin` at 0x20000.
+`partition_table/partition-table.bin` at 0xA000, `ota_data_initial.bin` at 0xB000 and
+`scummvm.bin` at 0x10000.
 
-The flash (`partitions.csv`) has two app slots: ota_0 (0x20000, 13696 KiB) for ScummVM and ota_1
+The flash (`partitions.csv`) has two app slots: ota_0 (0x10000, 13760 KiB) for ScummVM and ota_1
 (0xD80000, 2560 KiB) for a second firmware such as esp_extended_screen, built with the same
 partition table (`CONFIG_PARTITION_TABLE_OFFSET=0xA000`, same `partitions.csv`) and the same chip
 revision settings, since it is started by this bootloader. "Other firmware" in the on-board menu
 makes the other slot the boot slot (`esp_ota_set_boot_partition()`, which verifies the image) and
-restarts; NVS is shared by both.
+restarts. There is no NVS partition: settings are stored on the SD card only (a firmware calling
+`nvs_flash_init()` gets `ESP_ERR_NOT_FOUND`).
 
 If you change a board's `sdkconfig.defaults.board`, delete its `sdkconfig.<board>`: options that
 already exist there are not overwritten by the defaults. ScummVM itself is configured and built

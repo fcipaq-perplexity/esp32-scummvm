@@ -1,9 +1,8 @@
 # ESP-IDF Partition Table (table at 0xA000, CONFIG_PARTITION_TABLE_OFFSET: room for the bootloader)
 # Two app slots: ota_0 ScummVM, ota_1 a second firmware (esp_extended_screen), switched from the
 # on-board menu (otadata). A second firmware must be built with the same table and offset.
+# No NVS: settings live on the SD card. No phy_init: the P4 has no radio.
 # Name, Type, SubType, Offset, Size, Flags
-nvs,data,nvs,0xB000,16K,
-otadata,data,ota,0xF000,8K,
-phy_init,data,phy,0x11000,4K,
-ota_0,app,ota_0,0x20000,13696K,
+otadata,data,ota,0xB000,8K,
+ota_0,app,ota_0,0x10000,13760K,
 ota_1,app,ota_1,0xD80000,2560K,

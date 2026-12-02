@@ -30,11 +30,11 @@ Commit: $COMMIT (branch esp_tablet_1280), built $(date -u +%Y-%m-%d)
 
 0x2000   bootloader.bin
 0xA000   partition-table.bin
-0xF000   ota_data_initial.bin   (boot slot: ScummVM)
-0x20000  scummvm.bin            (slot ota_0)
+0xB000   ota_data_initial.bin   (boot slot: ScummVM)
+0x10000  scummvm.bin            (slot ota_0)
          second firmware        (slot ota_1 at 0xD80000, max. 2560 KiB, optional)
 
-python -m esptool --chip esp32p4 -b 460800 --before default-reset --after hard-reset write-flash --flash-mode dio --flash-freq 40m --flash-size 16MB 0x2000 bootloader.bin 0xA000 partition-table.bin 0xF000 ota_data_initial.bin 0x20000 scummvm.bin
+python -m esptool --chip esp32p4 -b 460800 --before default-reset --after hard-reset write-flash --flash-mode dio --flash-freq 40m --flash-size 16MB 0x2000 bootloader.bin 0xA000 partition-table.bin 0xB000 ota_data_initial.bin 0x10000 scummvm.bin
 TXT
 (cd "$PKG/firmware" && sha256sum bootloader.bin partition-table.bin ota_data_initial.bin scummvm.bin > SHA256SUMS)
 cp "$OUT/HOWTO.md" "$PKG/"
