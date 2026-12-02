@@ -100,6 +100,13 @@ battery level and has:
   stretch mode "Stretch to screen". In a game they are saved for that game, in the launcher as the
   global default (`scummvm.ini`). Applied when the menu closes.
 
+Holding the button for 6 s (`CONFIG_TABLET_FORCE_OFF_S`) forces the power off, also when ScummVM,
+the menu or a driver hangs: a high-priority task on core 1 drives BTN_ST_DIS (GPIO 30) high and
+PWR_EN (GPIO 20) low, and restarts the board if it is still running a second later (USB power).
+The board's own long-press switch-off pulls PWR_EN to ground through a transistor; most likely it cannot win
+against the GPIO 20 output, which the firmware drives high from the bootloader on to keep the
+board powered.
+
 The menu closes by itself after 30 s without touch (`CONFIG_TABLET_UI_TIMEOUT_S`). Settings are
 saved to `/settings.dat` on the SD card when a slider is released and when the menu closes.
 

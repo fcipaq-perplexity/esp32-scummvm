@@ -48,6 +48,7 @@ The board creates `/settings.dat` (on-board menu) and ScummVM its `scummvm.ini` 
   audio output, picture (4:3, full screen, square pixels).
 * Enable OTG exposes the SD card as a USB drive on the USB-C port to copy games without removing
   the card; eject it on the PC and press the menu button to restart.
+* If the board hangs, hold the menu button for 6 s: it switches off (or restarts on USB power).
 * Console log: USB CDC on the USB-C port (115200, any terminal).
 
 If the board shows a crash report at boot, please note or photograph it: it is shown for 15 s.

@@ -14,6 +14,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "tablet_hw.h"
 #include "tablet_ui.h"
@@ -186,8 +187,28 @@ esp_err_t tablet_battery_init(void)
 
 #if CONFIG_TABLET_MENU_BUTTON_GPIO >= 0
 #define BUTTON_LOCKOUT_US 300000
+#define BUTTON_FORCE_OFF_US ((int64_t)CONFIG_TABLET_FORCE_OFF_S * 1000000)
 
-/* A level must be stable for 4 samples (40 ms); after a press, presses are ignored for 300 ms */
+/* Emergency switch-off (button held for CONFIG_TABLET_FORCE_OFF_S), independent of the UI task and
+ * ScummVM: BTN_ST_DIS high (the normal Turn off), PWR_EN low (regulator off). If the board is
+ * still running a second later (powered over USB), it restarts. */
+static void force_off(void)
+{
+    esp_rom_printf("\nButton held: forced power off\n");
+#if CONFIG_TABLET_POWER_OFF_GPIO >= 0
+    gpio_set_level(CONFIG_TABLET_POWER_OFF_GPIO, 1);
+    gpio_set_direction(CONFIG_TABLET_POWER_OFF_GPIO, GPIO_MODE_OUTPUT);
+#endif
+#if CONFIG_TABLET_POWER_HOLD_GPIO >= 0
+    gpio_set_level(CONFIG_TABLET_POWER_HOLD_GPIO, 0);
+    gpio_set_direction(CONFIG_TABLET_POWER_HOLD_GPIO, GPIO_MODE_OUTPUT);
+#endif
+    esp_rom_delay_us(1000000);
+    esp_restart();
+}
+
+/* A level must be stable for 4 samples (40 ms); after a press, presses are ignored for 300 ms.
+ * Held for CONFIG_TABLET_FORCE_OFF_S: forced power off. */
 static void button_task(void *arg)
 {
     (void)arg;
@@ -195,6 +216,7 @@ static void button_task(void *arg)
     bool stable = gpio_get_level(pin), candidate = stable;
     int samples = 0;
     int64_t last_press = -BUTTON_LOCKOUT_US;
+    int64_t held_since = -1;    /* press start, -1: not held (a press still held from power-on does not count) */
     for (;;) {
         const bool raw = gpio_get_level(pin);
         if (raw != candidate) {
@@ -206,11 +228,15 @@ static void button_task(void *arg)
         const int64_t now = esp_timer_get_time();
         if (samples >= 4 && stable != candidate) {
             stable = candidate;
+            held_since = stable ? now : -1;
             if (stable && now - last_press >= BUTTON_LOCKOUT_US) {
                 last_press = now;
                 ESP_LOGI(TAG, "Button pressed: toggle menu");
                 tablet_ui_toggle();
             }
+        }
+        if (CONFIG_TABLET_FORCE_OFF_S > 0 && held_since >= 0 && now - held_since >= BUTTON_FORCE_OFF_US) {
+            force_off();
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -222,7 +248,9 @@ esp_err_t tablet_button_init(void)
 #if CONFIG_TABLET_MENU_BUTTON_GPIO >= 0
     /* Active high, external divider: no internal pulls */
     float_pin(CONFIG_TABLET_MENU_BUTTON_GPIO);
-    BaseType_t ok = xTaskCreatePinnedToCore(button_task, "button", 3072, NULL, 3, NULL, 0);
+    /* High priority and core 1, so that it still runs when ScummVM, the UI or a driver hangs on
+     * core 0 (the forced power off); it only samples a pin every 10 ms. */
+    BaseType_t ok = xTaskCreatePinnedToCore(button_task, "button", 3072, NULL, 20, NULL, 1);
     ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_ERR_NO_MEM, TAG, "create button task failed");
     ESP_LOGI(TAG, "Menu button on GPIO %d", CONFIG_TABLET_MENU_BUTTON_GPIO);
     return ESP_OK;

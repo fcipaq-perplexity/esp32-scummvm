@@ -50,6 +50,14 @@ menu "ScummVM tablet"
         help
             A press opens or closes the on-board menu (brightness, volume, audio output, turn off).
 
+    config TABLET_FORCE_OFF_S
+        int "Hold the menu button this many seconds to force the power off (0 = never)"
+        default 6
+        range 0 30
+        help
+            Emergency switch-off when the firmware hangs: the button task drives the turn-off GPIO
+            high and the power hold GPIO low; if the board still runs (USB power) it restarts.
+
     config TABLET_POWER_HOLD_GPIO
         int "GPIO that keeps the board powered (driven high at boot, -1 = none)"
         default 20 if ESP_BOARD_P4_RGB1280_NV3052C_V1_2
