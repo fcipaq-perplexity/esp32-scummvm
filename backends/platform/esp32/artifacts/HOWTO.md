@@ -31,7 +31,7 @@ python -m esptool --chip esp32p4 -p /dev/ttyUSB0 -b 460800 --before default-rese
 | 0x10000 | scummvm.bin (slot ota_0) |
 | 0xD80000 | optional second firmware, e.g. esp_extended_screen (slot ota_1, max. 2560 KiB) |
 
-The flash has two app slots. "Other firmware" in the on-board menu (tap twice) boots the image in
+The flash has two app slots. "Ext. Screen" in the on-board menu (tap twice) boots the image in
 ota_1; that firmware switches back the same way. Flash a second firmware on its own with
 `python -m esptool --chip esp32p4 -p /dev/ttyUSB0 write-flash 0xD80000 <its app>.bin`; it must be built
 with the same partition table (`partitions.csv`, table at 0xA000). Images before the two app slots had
@@ -53,7 +53,7 @@ The board creates `/settings.dat` (on-board menu) and ScummVM its `scummvm.ini` 
 
 * Touch moves the mouse and clicks; two fingers open the onscreen keyboard.
 * The menu button opens the on-board menu: Turn off / Enable OTG (tap twice), brightness, volume,
-  audio output, picture (4:3, full screen, square pixels), Other firmware (tap twice, only shown
+  audio output, picture (4:3, full screen, square pixels), Ext. Screen (tap twice, only shown
   with a second app slot).
 * Enable OTG exposes the SD card as a USB drive on the USB-C port to copy games without removing
   the card; eject it on the PC and press the menu button to restart.

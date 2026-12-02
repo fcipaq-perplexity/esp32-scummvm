@@ -4,7 +4,7 @@
  * state (finger, slider values, armed buttons, idle timer). It draws nothing.
  *
  * Rows from top to bottom below a header (battery):
- *   [Turn off | Enable OTG | Other firmware]   (each only if available)
+ *   [Turn off | Enable OTG | Ext. Screen]   (each only if available)
  *   [Brightness slider]
  *   [Volume slider]
  *   [Audio output | Picture]   (audio only if available)
@@ -12,7 +12,7 @@
  *
  *  - A button acts when the finger is lifted inside it (lifting outside cancels).
  *  - A slider follows the finger while it is down; the value is saved when the finger is lifted.
- *  - "Turn off", "Enable OTG" and "Other firmware" need a second tap within UIM_ARM_MS; any other touch or the
+ *  - "Turn off", "Enable OTG" and "Ext. Screen" need a second tap within UIM_ARM_MS; any other touch or the
  *    timeout disarms them.
  *  - The menu closes after `timeout_ms` without touch (0 = never), but not while a finger is down.
  * Times are milliseconds of any free running clock, compared with wrap-around arithmetic.

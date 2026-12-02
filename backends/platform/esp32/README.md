@@ -47,10 +47,10 @@ be built side by side. The images are in `build_<board>/`: `bootloader/bootloade
 The flash (`partitions.csv`) has two app slots: ota_0 (0x10000, 13760 KiB) for ScummVM and ota_1
 (0xD80000, 2560 KiB) for a second firmware such as esp_extended_screen, built with the same
 partition table (`CONFIG_PARTITION_TABLE_OFFSET=0xA000`, same `partitions.csv`) and the same chip
-revision settings, since it is started by this bootloader. "Other firmware" in the on-board menu
+revision settings, since it is started by this bootloader. "Ext. Screen" in the on-board menu
 makes the other slot the boot slot (`esp_ota_set_boot_partition()`, which verifies the image) and
 restarts. There is no NVS partition: settings are stored on the SD card only (a firmware calling
-`nvs_flash_init()` gets `ESP_ERR_NOT_FOUND`).
+`nvs_flash_init()` gets `ESP_ERR_NOT_FOUND`). `DUAL_BOOT.md` describes what the second firmware needs.
 
 If you change a board's `sdkconfig.defaults.board`, delete its `sdkconfig.<board>`: options that
 already exist there are not overwritten by the defaults. ScummVM itself is configured and built
@@ -104,7 +104,7 @@ battery level and has:
   file system), so unsaved progress is lost, as with Turn off.
 * **Brightness** and **Volume** sliders.
 * **Audio**: speaker or headphones.
-* **Other firmware** (only with a second app slot): tap twice to stop ScummVM and boot the
+* **Ext. Screen** (only with a second app slot): tap twice to stop ScummVM and boot the
   firmware in the other slot (e.g. esp_extended_screen). If the slot is empty or the image is
   invalid, a message says so and the button restarts ScummVM.
 * **Picture**: cycles 4:3 -> full screen -> square pixels. 4:3 and square pixels are ScummVM's

@@ -118,7 +118,7 @@ static void draw_button(int item)
     switch (item) {
     case UIM_ITEM_OFF: label = s_m.armed == item ? "Tap again to turn off" : "Turn off"; break;
     case UIM_ITEM_OTG: label = s_m.armed == item ? "Tap again: USB storage" : "Enable OTG"; break;
-    case UIM_ITEM_SWITCH: label = s_m.armed == item ? "Tap again: restart" : "Other firmware"; break;
+    case UIM_ITEM_SWITCH: label = s_m.armed == item ? "Tap again: restart" : "Ext. Screen"; break;
     case UIM_ITEM_AUDIO: label = tablet_audio_headphones() ? "Audio: headphones" : "Audio: speaker"; break;
     case UIM_ITEM_ASPECT: {
         static const char *const names[] = { "Picture: square pixels", "Picture: 4:3", "Picture: full screen" };
