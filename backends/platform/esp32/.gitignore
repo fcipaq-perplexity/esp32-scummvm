@@ -9,3 +9,4 @@ components/scummvm/tmp
 build_*/
 !build_board.sh
 sdkconfig.p4_*
+__pycache__/
