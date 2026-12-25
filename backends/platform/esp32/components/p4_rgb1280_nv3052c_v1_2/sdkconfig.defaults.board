@@ -31,6 +31,13 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_TINYUSB_CDC_ENABLED=y
 CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
+# Second CDC-ACM port: development link (main/tablet_devlink.c, host tool tools/tabletctl.py):
+# commands, screenshots, touch/key injection, reboot into the ROM download mode and self-flash of
+# the ScummVM slot. Self-flash writes the running slot (the app runs from PSRAM), which the
+# flash driver refuses unless dangerous writes are allowed; tablet_devlink.c checks the range.
+CONFIG_TINYUSB_CDC_COUNT=2
+CONFIG_TINYUSB_CDC_RX_BUFSIZE=2048
+CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
 # USB storage mode ("Enable OTG" in the on-board menu): the SD card as a USB drive
 CONFIG_TINYUSB_MSC_ENABLED=y
 

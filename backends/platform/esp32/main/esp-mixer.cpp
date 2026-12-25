@@ -36,6 +36,9 @@
 
 //audio task, suspended by scummvm_stop_tasks() (USB storage mode)
 TaskHandle_t g_esp_audio_task = NULL;
+//for the dev link "eng" command
+volatile uint32_t g_esp_mix_calls = 0;
+volatile bool g_esp_audio_suspended = false;
 
 void EspMixerManager::audioTaskStub(void *param) {
 	EspMixerManager *obj=(EspMixerManager*)param;
@@ -51,6 +54,7 @@ void EspMixerManager::audioTask() {
 		if (!_audioSuspended) {
 			int64_t t=esp_timer_get_time();
 			_mixer->mixCallback(buf, _bufSize);
+			g_esp_mix_calls=g_esp_mix_calls+1;
 			int64_t now=esp_timer_get_time();
 			t=now-t;
 			if (t > frame_time_us) {
@@ -103,6 +107,7 @@ void EspMixerManager::init() {
 
 void EspMixerManager::suspendAudio() {
 	_audioSuspended = true;
+	g_esp_audio_suspended = true;
 }
 
 int EspMixerManager::resumeAudio() {
@@ -110,6 +115,7 @@ int EspMixerManager::resumeAudio() {
 		return -2;
 
 	_audioSuspended = false;
+	g_esp_audio_suspended = false;
 	return 0;
 }
 

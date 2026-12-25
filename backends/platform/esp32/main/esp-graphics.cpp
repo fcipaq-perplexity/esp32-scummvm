@@ -37,12 +37,39 @@
 #include "esp_check.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "common/memstream.h"
 #include "image/image_decoder.h"
 #include "image/png.h"
 
 #define TAG "EspGraphics"
+
+//Present statistics and tuning for the development link (tablet_devlink.c "gfx")
+static volatile int s_present_fps=30;
+//experiments: 1 = skip the CLUT conversion, 2 = skip the PPA (no present), 4 = skip the surface copy
+static volatile int s_gfx_skip=0;
+extern "C" void tablet_gfx_set_skip(int mask) { s_gfx_skip=mask; }
+static struct {
+	uint32_t presents, dirty_px, conv_us, conv_max, ppa_us, ppa_max, copy_us;
+	int w, h;
+} s_gst;
+
+extern "C" void tablet_gfx_set_fps(int fps) {
+	if (fps>=1 && fps<=60) s_present_fps=fps;
+}
+
+extern "C" int tablet_gfx_stats(char *buf, size_t len, bool reset) {
+	int n=snprintf(buf, len, "fps_cap=%d presents=%u size=%dx%d dirty_px=%u conv_us=%u (max %u) ppa_us=%u (max %u) copy_us=%u",
+		s_present_fps, (unsigned)s_gst.presents, s_gst.w, s_gst.h, (unsigned)s_gst.dirty_px,
+		(unsigned)s_gst.conv_us, (unsigned)s_gst.conv_max, (unsigned)s_gst.ppa_us, (unsigned)s_gst.ppa_max, (unsigned)s_gst.copy_us);
+	if (reset) {
+		int w=s_gst.w, h=s_gst.h;
+		memset(&s_gst, 0, sizeof(s_gst));
+		s_gst.w=w; s_gst.h=h;
+	}
+	return n;
+}
 
 //The panel is 720x1280; everything here is landscape, tablet_lcd rotates it. The GUI overlay has
 //its own (smaller) size, the PPA stretches it to the screen (CONFIG_TABLET_GUI_RES).
@@ -164,9 +191,17 @@ void EspGraphicsManager::gfxTask() {
 			if (fbno==-1) {
 				tablet_lcd_present((const uint16_t*)_overlay.getPixels(), SCREEN_WIDTH, SCREEN_HEIGHT);
 			} else if (_surf[fbno].w>0 && _surf[fbno].h>0) {
-				const uint16_t *pic=toRgb565(fbno, rgbfb, rgbfb_size, true);
+				int64_t t0=esp_timer_get_time();
+				const uint16_t *pic=(s_gfx_skip&1) && rgbfb ? rgbfb : toRgb565(fbno, rgbfb, rgbfb_size, true);
+				int64_t t1=esp_timer_get_time();
 				//Dropped (ESP_ERR_INVALID_STATE) while the on-board menu is shown
-				if (pic) tablet_lcd_present(pic, _surf[fbno].w, _surf[fbno].h);
+				if (pic && !(s_gfx_skip&2)) tablet_lcd_present_rows(pic, _surf[fbno].w, _surf[fbno].h, _dirty[fbno].top, _dirty[fbno].bottom);
+				int64_t t2=esp_timer_get_time();
+				s_gst.presents++;
+				s_gst.w=_surf[fbno].w; s_gst.h=_surf[fbno].h;
+				s_gst.dirty_px+=_dirty[fbno].width()*_dirty[fbno].height();
+				s_gst.conv_us+=t1-t0; if (t1-t0>s_gst.conv_max) s_gst.conv_max=t1-t0;
+				s_gst.ppa_us+=t2-t1; if (t2-t1>s_gst.ppa_max) s_gst.ppa_max=t2-t1;
 			}
 			xQueueSend(_fb_ret_q, &fbno, portMAX_DELAY);
 		}
@@ -223,6 +258,7 @@ void EspGraphicsManager::initSize(uint width, uint height, const Graphics::Pixel
 	_width = width;
 	_height = height;
 	_format = format ? *format : Graphics::PixelFormat::createFormatCLUT8();
+	_prevValid=false;
 	for (int i=0; i<2; i++) {
 		_surf[i].free();
 		_surf[i].create(width, height, _format);
@@ -248,9 +284,14 @@ void EspGraphicsManager::updateScreen() {
 	}
 
 	//limit to 30fps
-	if ((esp_timer_get_time()-_last_time_updated)<(1000000/30)) return;
+	if ((esp_timer_get_time()-_last_time_updated)<(1000000/s_present_fps)) return;
+	//Many engines redraw the whole screen every frame with the same picture: present only the
+	//rows that really changed, nothing if none did (every PPA pass loads PSRAM, see refineDirty)
+	if (!_overlayVisible && !_lastShownOverlay && !refineDirty()) return;
 	_last_time_updated=esp_timer_get_time();
 	if (_overlayVisible) _overlayDirty=false;
+	//back from the overlay: the whole game picture
+	if (!_overlayVisible && _lastShownOverlay) _dirty[_cur_fb]=Common::Rect(0, 0, _surf[_cur_fb].w, _surf[_cur_fb].h);
 	_lastShownOverlay=_overlayVisible;
 
 	uint64_t t=esp_timer_get_time();
@@ -272,8 +313,15 @@ void EspGraphicsManager::updateScreen() {
 	}
 	if (!_overlayVisible) {
 		//use fb we're going to display as base of fb we're going to modify next
-		memcpy(_surf[_cur_fb].getPixels(), _surf[fbno].getPixels(), _surf[fbno].pitch*_surf[fbno].h);
+		int64_t tc=esp_timer_get_time();
+		//the new surface holds the picture before this one: only the changed rows differ
+		const Common::Rect &d=_dirty[fbno];
+		int pitch=_surf[fbno].pitch;
+		if (!(s_gfx_skip&4) && d.bottom>d.top)
+			memcpy((byte*)_surf[_cur_fb].getPixels()+d.top*pitch, (const byte*)_surf[fbno].getPixels()+d.top*pitch, (d.bottom-d.top)*pitch);
 		memcpy(_pal[_cur_fb], _pal[fbno], 256*3);
+		_prevValid=true;
+		s_gst.copy_us+=esp_timer_get_time()-tc;
 		_dirty[_cur_fb]=Common::Rect(0, 0, 0, 0);
 	}
 	t=esp_timer_get_time()-t;
@@ -287,6 +335,29 @@ void EspGraphicsManager::updateScreen() {
 			_slowCount=0;
 		}
 	}
+}
+
+//Shrinks the dirty rectangle of the current surface to the rows that differ from the picture last
+//presented (the other surface). False if nothing changed. With a new palette everything changed.
+bool EspGraphicsManager::refineDirty() {
+	Common::Rect &d=_dirty[_cur_fb];
+	if (d.isEmpty()) return false;
+	if (!_prevValid || (s_gfx_skip&8)) return true;
+	int prev=_cur_fb^1;
+	const Graphics::Surface &a=_surf[_cur_fb], &b=_surf[prev];
+	if (a.w!=b.w || a.h!=b.h || a.format!=b.format) return true;
+	if (a.format.bytesPerPixel==1 && memcmp(_pal[_cur_fb], _pal[prev], sizeof(_pal[0]))) return true;
+	int bpp=a.format.bytesPerPixel;
+	int left=CLIP<int>(d.left, 0, a.w), right=CLIP<int>(d.right, 0, a.w);
+	int top=CLIP<int>(d.top, 0, a.h), bottom=CLIP<int>(d.bottom, 0, a.h);
+	size_t n=(right-left)*bpp;
+	if (n==0) { d=Common::Rect(0, 0, 0, 0); return false; }
+	while (top<bottom && !memcmp(a.getBasePtr(left, top), b.getBasePtr(left, top), n)) top++;
+	while (bottom>top && !memcmp(a.getBasePtr(left, bottom-1), b.getBasePtr(left, bottom-1), n)) bottom--;
+	if (top>=bottom) { d=Common::Rect(0, 0, 0, 0); return false; }
+	d.top=top;
+	d.bottom=bottom;
+	return true;
 }
 
 void EspGraphicsManager::copyRectToScreen(const void *buf, int pitch, int x, int y, int w, int h) {

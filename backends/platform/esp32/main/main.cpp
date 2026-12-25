@@ -59,6 +59,9 @@
 #include "tablet_ui.h"
 #include "tablet_usb_console.h"
 #include "tablet_crash.h"
+#include "tablet_devlink.h"
+#include "common/keyboard.h"
+#include "audio/mixer.h"
 
 class OSystem_esp32 : public ModularMixerBackend, public ModularGraphicsBackend, Common::EventSource {
 public:
@@ -133,6 +136,49 @@ void OSystem_esp32::initBackend() {
 	BaseBackend::initBackend();
 }
 
+//Keys from the development link (tablet_devlink.c): name -> ScummVM key, queued for pollEvent()
+struct DevKey { Common::KeyCode code; uint16 ascii; };
+static portMUX_TYPE s_devkey_mux=portMUX_INITIALIZER_UNLOCKED;
+static DevKey s_devkeys[16];
+static unsigned s_devkey_head, s_devkey_tail;	//under s_devkey_mux
+
+extern volatile uint32_t g_esp_mix_calls;
+extern volatile bool g_esp_audio_suspended;
+
+extern "C" void tablet_devlink_engine_state(char *buf, int len) {
+	Audio::Mixer *m=g_system ? g_system->getMixer() : nullptr;
+	snprintf(buf, len, "engine=%s paused=%d quit=%d ui=%d millis=%u mixer_ready=%d audio_suspended=%d mix_calls=%u",
+		g_engine ? "yes" : "no", g_engine ? (int)g_engine->isPaused() : -1, g_engine ? (int)g_engine->shouldQuit() : -1,
+		(int)tablet_ui_active(), (unsigned)(g_system ? g_system->getMillis() : 0), m ? (int)m->isReady() : -1,
+		(int)g_esp_audio_suspended, (unsigned)g_esp_mix_calls);
+}
+
+extern "C" bool tablet_devlink_key(const char *name) {
+	static const struct { const char *name; Common::KeyCode code; uint16 ascii; } names[]={
+		{"esc", Common::KEYCODE_ESCAPE, Common::ASCII_ESCAPE}, {"enter", Common::KEYCODE_RETURN, Common::ASCII_RETURN},
+		{"space", Common::KEYCODE_SPACE, ' '}, {"backspace", Common::KEYCODE_BACKSPACE, Common::ASCII_BACKSPACE},
+		{"tab", Common::KEYCODE_TAB, Common::ASCII_TAB}, {"up", Common::KEYCODE_UP, 0}, {"down", Common::KEYCODE_DOWN, 0},
+		{"left", Common::KEYCODE_LEFT, 0}, {"right", Common::KEYCODE_RIGHT, 0},
+	};
+	DevKey k={Common::KEYCODE_INVALID, 0};
+	for (const auto &n : names) if (!strcmp(name, n.name)) { k.code=n.code; k.ascii=n.ascii; }
+	if (k.code==Common::KEYCODE_INVALID && (name[0]=='f' || name[0]=='F') && name[1]>='1' && name[1]<='9') {
+		int f=atoi(name+1);
+		if (f>=1 && f<=12) { k.code=(Common::KeyCode)(Common::KEYCODE_F1+f-1); k.ascii=Common::ASCII_F1+f-1; }
+	}
+	if (k.code==Common::KEYCODE_INVALID && name[0] && !name[1]) {
+		char c=name[0];
+		if (c>='A' && c<='Z') c=c-'A'+'a';
+		if ((c>='a' && c<='z') || (c>='0' && c<='9')) { k.code=(Common::KeyCode)c; k.ascii=name[0]; }
+	}
+	if (k.code==Common::KEYCODE_INVALID) return false;
+	bool ok=false;
+	portENTER_CRITICAL(&s_devkey_mux);
+	if (s_devkey_head-s_devkey_tail<16) { s_devkeys[s_devkey_head++%16]=k; ok=true; }
+	portEXIT_CRITICAL(&s_devkey_mux);
+	return ok;
+}
+
 bool OSystem_esp32::pollEvent(Common::Event &event) {
 	((DefaultTimerManager *)getTimerManager())->checkTimers();
 
@@ -181,8 +227,27 @@ bool OSystem_esp32::pollEvent(Common::Event &event) {
 		}
 		ConfMan.flushToDisk();
 	}
+	//development link keys: down now, up on the next poll
+	static DevKey s_key_up={Common::KEYCODE_INVALID, 0};
+	if (s_key_up.code!=Common::KEYCODE_INVALID) {
+		event.type=Common::EVENT_KEYUP;
+		event.kbd=Common::KeyState(s_key_up.code, s_key_up.ascii);
+		s_key_up.code=Common::KEYCODE_INVALID;
+		return true;
+	}
+	DevKey k={Common::KEYCODE_INVALID, 0};
+	portENTER_CRITICAL(&s_devkey_mux);
+	if (s_devkey_tail!=s_devkey_head) k=s_devkeys[s_devkey_tail++%16];
+	portEXIT_CRITICAL(&s_devkey_mux);
+	if (k.code!=Common::KEYCODE_INVALID) {
+		event.type=Common::EVENT_KEYDOWN;
+		event.kbd=Common::KeyState(k.code, k.ascii);
+		s_key_up=k;
+		return true;
+	}
 	if (_mousedown_queued) {
 		event.type = Common::EVENT_LBUTTONDOWN;
+		event.mouse = _last_mouse_pos;	//engines take the click position from this event
 		_mousedown_queued=false;
 		return true;
 	}
@@ -364,6 +429,10 @@ int app_main() {
 	if (usb_ret!=ESP_OK && usb_ret!=ESP_ERR_NOT_SUPPORTED) {
 		ESP_LOGW(TAG, "No USB console (%s)", esp_err_to_name(usb_ret));
 		BOOT_STATUS("USB console failed: %s", esp_err_to_name(usb_ret));
+	}
+	if (usb_ret==ESP_OK) {
+		esp_err_t dl_ret=tablet_devlink_init();
+		if (dl_ret!=ESP_OK && dl_ret!=ESP_ERR_NOT_SUPPORTED) ESP_LOGW(TAG, "No development link (%s)", esp_err_to_name(dl_ret));
 	}
 	if (crashed) ESP_LOGE(TAG, "%s", crash_report);	//again, now on the USB console
 	log_internal_heap("after LCD and USB init");

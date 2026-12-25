@@ -11,6 +11,7 @@
  *   90 degrees counter-clockwise (default):  px = y,              py = TABLET_W - 1 - x
  *   270 degrees (CONFIG_TABLET_ROTATE_270):  px = TABLET_H - 1 - y, py = x
  */
+#include <stdio.h>
 #include <string.h>
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
@@ -26,6 +27,8 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "hal/axi_icm_ll.h"
 #include "tablet_lcd.h"
 #include "tablet_ui.h"
 #if CONFIG_ESP_BOARD_DEV_LCD_TOUCH_SUPPORT
@@ -46,8 +49,18 @@ static const char *TAG = "tablet_lcd";
 #define TOUCH_TASK_CORE     0
 #define TOUCH_POLL_MS       20      /* the GT911 gives false reports when read faster */
 #define TOUCH_MAX           5
+/* AXI QoS regulator of the 2D-DMA (PPA), see tablet_lcd_init() */
+#define DMA2D_QOS_BURSTINESS    8
+#define DMA2D_QOS_PEAK_LEVEL    3   /* 1/16 */
+#define DMA2D_QOS_RATE_LEVEL    7   /* 1/256 */
+/* Sources up to this size (the classic 320x200 / 320x240 games) are presented whole and with an
+ * unthrottled PPA, see big_source() */
+#define SMALL_SRC_W             320
+#define SMALL_SRC_H             240
 
 static esp_lcd_panel_handle_t s_panel;
+static volatile bool s_stats_paused;    /* development link: no periodic statistics log */
+static void apply_ppa_burst(void);
 static uint16_t *s_fb[2];
 static size_t s_fb_size;
 static int s_pw, s_ph;                  /* panel size, 720 x 1280 */
@@ -187,9 +200,27 @@ static esp_err_t ppa_to_panel(const uint16_t *src, int w, int h, uint16_t *fb, i
     return ppa_to_panel_rows(src, w, h, 0, h, fb, ox, oy, ow, oh, sx16, sy16);
 }
 
+/* Last PPA operations, for the dev link "ppalog" command (a hung PPA shows which op it was) */
+typedef struct {
+    uint32_t n;
+    int16_t w, h, in_y, in_h, ox, oy, ow, oh, sx16, sy16;
+    int32_t t_start, t_end;             /* ms, t_end -1 while running */
+} ppa_log_t;
+#define PPA_LOG_N 8
+static ppa_log_t s_ppa_log[PPA_LOG_N];
+static uint32_t s_ppa_log_n;
+
+void tablet_lcd_ppa_log_line(int i, char *buf, size_t len)
+{
+    const ppa_log_t *e = &s_ppa_log[(s_ppa_log_n - 1 - i) % PPA_LOG_N];
+    snprintf(buf, len, "#%lu src %dx%d rows %d+%d -> out %d,%d %dx%d scale %d/16,%d/16 t %ld..%ld",
+             (unsigned long)e->n, e->w, e->h, e->in_y, e->in_h, e->ox, e->oy, e->ow, e->oh, e->sx16, e->sy16,
+             (long)e->t_start, (long)e->t_end);
+}
+
 /* Same for the rows in_y .. in_y + in_h - 1 of src only (oy/oh: where these rows end up) */
-static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
-                                   int ox, int oy, int ow, int oh, int sx16, int sy16)
+static esp_err_t ppa_pass(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
+                          int ox, int oy, int ow, int oh, int sx16, int sy16)
 {
     ppa_srm_oper_config_t op;
     memset(&op, 0, sizeof(op));
@@ -217,7 +248,41 @@ static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, 
     op.scale_x = (float)sx16 / 16.0f;
     op.scale_y = (float)sy16 / 16.0f;
     op.mode = PPA_TRANS_MODE_BLOCKING;
-    return ppa_do_scale_rotate_mirror(s_ppa, &op);
+    ppa_log_t *e = &s_ppa_log[s_ppa_log_n % PPA_LOG_N];
+    *e = (ppa_log_t){ .n = s_ppa_log_n, .w = w, .h = h, .in_y = in_y, .in_h = in_h, .ox = ox, .oy = oy, .ow = ow,
+                      .oh = oh, .sx16 = sx16, .sy16 = sy16, .t_start = esp_timer_get_time() / 1000, .t_end = -1 };
+    s_ppa_log_n++;
+    esp_err_t ret = ppa_do_scale_rotate_mirror(s_ppa, &op);
+    e->t_end = esp_timer_get_time() / 1000;
+    return ret;
+}
+
+static int s_qos_big;                   /* regulator state, see qos_for_source() */
+
+/* With the AXI QoS regulator on, a block of more than 32 source rows (one PPA macro block) that
+ * leaves 1 to 3 rows over (34, 66, 385, 386, 387, 418, 450 rows: x1.5, rotated, 640 wide) hangs
+ * the PPA: the scaled output is never finished, the 2D-DMA never reports the end and the caller
+ * waits forever. It is the leftover block bug the driver works around (DIG-734, macro block
+ * order bypass), but its threshold is too small with the regulator on: it only covers 1 row
+ * over (and not with every IDF version). The same passes are fine with the regulator off, and
+ * so are 4+ rows over and blocks of up to 3 rows (development link "ppatest"; details in
+ * ppa_qos_hang_issue.md). Such blocks are passed in two parts:
+ * the whole macro blocks, then the rows over (32 rows end on a whole output row for every
+ * scale, sy16 / 16 * 32). */
+static esp_err_t ppa_to_panel_rows(const uint16_t *src, int w, int h, int in_y, int in_h, uint16_t *fb,
+                                   int ox, int oy, int ow, int oh, int sx16, int sy16)
+{
+    int rest = in_h % 32;
+    if (s_qos_big == 1 && in_h > 32 && rest >= 1 && rest <= 3) {
+        int part = in_h - rest;
+        int part_oh = part * sy16 / 16;
+        esp_err_t ret = ppa_pass(src, w, h, in_y, part, fb, ox, oy, ow, part_oh, sx16, sy16);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+        return ppa_pass(src, w, h, in_y + part, rest, fb, ox, oy + part_oh, ow, oh - part_oh, sx16, sy16);
+    }
+    return ppa_pass(src, w, h, in_y, in_h, fb, ox, oy, ow, oh, sx16, sy16);
 }
 
 static void clear_fb(int i)
@@ -226,35 +291,216 @@ static void clear_fb(int i)
     esp_cache_msync(s_fb[i], s_fb_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
 }
 
-/* Draws a picture into the back framebuffer (letterboxed) */
-static esp_err_t render_back(const uint16_t *src, int w, int h)
+/* Large sources (Broken Sword: 640x480) need the throttled PPA and the partial presents: their
+ * full passes come often (scrolling) and take long enough to starve the bounce buffer refill.
+ * Small ones are scaled about 3.6x: the partial blocks leave visible seams there (the scaler
+ * has no neighbour rows at a block edge), and the throttle makes their presents slow, while
+ * their full passes did not disturb the panel much. */
+static bool big_source(int w, int h)
+{
+    return w > SMALL_SRC_W || h > SMALL_SRC_H;
+}
+
+/* Partial updates: every present gets a number; each framebuffer remembers the present it holds
+ * and the source size of that picture. The back framebuffer holds the picture before the last
+ * one, so a present only needs the rows that changed in the last present plus its own. */
+static uint32_t s_seq;                  /* number of the last present */
+static uint32_t s_fb_seq[2];            /* present held by each framebuffer, 0 = unknown */
+static uint32_t s_fb_src[2];            /* source w << 16 | h of that present */
+static int s_last_y0, s_last_y1;        /* source rows that changed in the last present */
+
+/* Draws the source rows y0..y1-1 that changed (the whole picture if the back framebuffer does not
+ * hold the picture before the last one) into the back framebuffer, letterboxed */
+static esp_err_t render_back(const uint16_t *src, int w, int h, int y0, int y1)
 {
     int ox, oy, ow, oh, sx16, sy16;
     fit_scales(w, h, TABLET_W, TABLET_H, &ox, &oy, &ow, &oh, &sx16, &sy16);
     const uint32_t geom = ((uint32_t)ow << 16) | (uint32_t)oh;
+    const uint32_t wh = ((uint32_t)w << 16) | (uint32_t)h;
+    bool partial = big_source(w, h) && s_fb_geom[s_back] == geom && s_fb_seq[s_back] && s_fb_seq[s_back] + 1 == s_seq &&
+                   s_fb_src[s_back] == wh && s_fb_src[s_back ^ 1] == wh;
     if (s_fb_geom[s_back] != geom) {
         clear_fb(s_back);               /* black bars around the new picture size */
         s_fb_geom[s_back] = geom;
     }
-    return ppa_to_panel(src, w, h, s_fb[s_back], ox, oy, ow, oh, sx16, sy16);
+    esp_err_t ret = ESP_OK;
+    if (partial) {
+        int a = y0 < s_last_y0 ? y0 : s_last_y0;
+        int b = y1 > s_last_y1 ? y1 : s_last_y1;
+        /* Whole PPA macro blocks (32 rows; 16 with the smaller block size divides that): a block
+         * that leaves a few rows over (386 rows: 12 x 32 + 2) can hang the PPA, the scaled output
+         * is never finished and the DMA never reports the end (the driver's DIG-734 workaround
+         * does not catch every case). 32 is also a whole number of scale steps for every scale:
+         * source row r starts at output row r * sy16 / 16, exactly when r is a multiple of
+         * 16 / gcd(sy16, 16). Full pictures only have rows over at the bottom, which is fine. */
+        const int step = 32;
+        a = a / step * step;
+        b = (b + step - 1) / step * step;
+        b = b > h ? h : b;
+        if (a < b) {                    /* else the back framebuffer is up to date */
+            int out_y = oy + a * sy16 / 16;
+            int out_h = (b == h ? oy + oh : oy + b * sy16 / 16) - out_y;
+            ret = ppa_to_panel_rows(src, w, h, a, b - a, s_fb[s_back], ox, out_y, ow, out_h, sx16, sy16);
+        }
+    } else {
+        ret = ppa_to_panel(src, w, h, s_fb[s_back], ox, oy, ow, oh, sx16, sy16);
+    }
+    s_fb_seq[s_back] = ret == ESP_OK ? ++s_seq : 0;
+    s_fb_src[s_back] = wh;
+    s_last_y0 = y0;
+    s_last_y1 = y1;
+    return ret;
 }
 
-esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h)
+/* AXI QoS regulator of the 2D-DMA port: on with the settings above, or off. Same command
+ * sequence as axi_icm_ll_set_qos_burstiness(), which can only switch it on. */
+static void dma2d_qos(bool on)
+{
+    for (int rw = 0; rw < 2; rw++) {
+        if (on) {
+            axi_icm_ll_set_qos_burstiness(AXI_ICM_MASTER_DMA2D, DMA2D_QOS_BURSTINESS, (axi_icm_ll_access_type_t)rw);
+            axi_icm_ll_set_qos_peak_transaction_rate(AXI_ICM_MASTER_DMA2D, DMA2D_QOS_PEAK_LEVEL, DMA2D_QOS_RATE_LEVEL,
+                                                     (axi_icm_ll_access_type_t)rw);
+        } else {
+            while (AXI_ICM_QOS.cmd.reg_axi_cmd_en);
+            AXI_ICM_QOS.data.val = (DMA2D_QOS_BURSTINESS - 1) << 16;    /* bit 0: regulator enable */
+            AXI_ICM_QOS.cmd.reg_axi_rd_wr_cmd = 1;
+            AXI_ICM_QOS.cmd.reg_rd_wr_chan = rw;
+            AXI_ICM_QOS.cmd.reg_axi_master_port = AXI_ICM_MASTER_DMA2D;
+            AXI_ICM_QOS.cmd.reg_axi_cmd = 0;
+            AXI_ICM_QOS.cmd.reg_axi_cmd_en = 1;
+            while (AXI_ICM_QOS.cmd.reg_axi_cmd_en);
+        }
+    }
+}
+
+/* Switches the regulator when the source size class changes (in between, the development
+ * link's "qos" command can try other settings) */
+static int s_qos_big = -1;
+
+static void qos_for_source(int w, int h)
+{
+    int big = big_source(w, h);
+    if (big != s_qos_big) {
+        dma2d_qos(big);
+        s_qos_big = big;
+    }
+}
+
+/* Development link "ppatest": one scale/rotate pass of the rows in_y .. in_y + in_h - 1 of a
+ * 640x480 test picture (x1.5, rotated like the panel) into a buffer of its own, regulator on
+ * (qos 1), off (0) or as it is (-1). Returns the time in ms, -1 if the PPA did not finish within
+ * timeout_ms (it stays hung then: reboot), -2 on other errors. */
+static SemaphoreHandle_t s_test_done;
+
+static bool ppa_test_done(ppa_client_handle_t c, ppa_event_data_t *e, void *user)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_test_done, &woken);
+    return woken == pdTRUE;
+}
+
+int tablet_lcd_ppa_test(int in_y, int in_h, int qos, int timeout_ms)
+{
+    const int w = 640, h = 480, sx16 = 24, sy16 = 24;
+    if (in_y < 0 || in_h <= 0 || in_y + in_h > h || !s_panel) {
+        return -2;
+    }
+    if (!s_test_done) {
+        s_test_done = xSemaphoreCreateBinary();
+    }
+    size_t in_size = w * h * 2, out_size = (size_t)s_pw * s_ph * 2;
+    uint16_t *src = heap_caps_aligned_calloc(128, 1, in_size, MALLOC_CAP_SPIRAM);
+    uint16_t *dst = heap_caps_aligned_calloc(128, 1, out_size, MALLOC_CAP_SPIRAM);
+    ppa_client_handle_t c = NULL;
+    ppa_client_config_t cfg = { .oper_type = PPA_OPERATION_SRM, .data_burst_length = PPA_DATA_BURST_LENGTH_32 };
+    if (!src || !dst || ppa_register_client(&cfg, &c) != ESP_OK) {
+        free(src);
+        free(dst);
+        return -2;
+    }
+    ppa_event_callbacks_t cbs = { .on_trans_done = ppa_test_done };
+    ppa_client_register_event_callbacks(c, &cbs);
+    for (int i = 0; i < w * h; i++) {
+        src[i] = (uint16_t)(i * 2654435761u >> 16);
+    }
+    esp_cache_msync(src, in_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+
+    int ox = (TABLET_W - w * sx16 / 16) / 2, ow = w * sx16 / 16;
+    int oy = in_y * sy16 / 16, oh = in_h * sy16 / 16;
+    (void)ow;                           /* only used for one rotation */
+    ppa_srm_oper_config_t op;
+    memset(&op, 0, sizeof(op));
+    op.in.buffer = src;
+    op.in.pic_w = w;
+    op.in.pic_h = h;
+    op.in.block_w = w;
+    op.in.block_h = in_h;
+    op.in.block_offset_y = in_y;
+    op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+    op.out.buffer = dst;
+    op.out.buffer_size = out_size;
+    op.out.pic_w = s_pw;
+    op.out.pic_h = s_ph;
+    op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+#if CONFIG_TABLET_ROTATE_270
+    op.rotation_angle = PPA_SRM_ROTATION_ANGLE_270;
+    op.out.block_offset_x = TABLET_H - oy - oh;
+    op.out.block_offset_y = ox;
+#else
+    op.rotation_angle = PPA_SRM_ROTATION_ANGLE_90;
+    op.out.block_offset_x = oy;
+    op.out.block_offset_y = TABLET_W - ox - ow;
+#endif
+    op.scale_x = sx16 / 16.0f;
+    op.scale_y = sy16 / 16.0f;
+    op.mode = PPA_TRANS_MODE_NON_BLOCKING;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (qos >= 0) {
+        dma2d_qos(qos);
+        s_qos_big = -1;                 /* the next present sets it again */
+    }
+    xSemaphoreTake(s_test_done, 0);
+    int64_t t = esp_timer_get_time();
+    int ret = -2;
+    if (ppa_do_scale_rotate_mirror(c, &op) == ESP_OK) {
+        ret = xSemaphoreTake(s_test_done, pdMS_TO_TICKS(timeout_ms)) ? (int)((esp_timer_get_time() - t) / 1000) : -1;
+    }
+    xSemaphoreGive(s_lock);
+    if (ret != -1) {                    /* a hung transaction still uses them */
+        ppa_unregister_client(c);
+        free(src);
+        free(dst);
+    }
+    return ret;
+}
+
+esp_err_t tablet_lcd_present_rows(const uint16_t *src, int w, int h, int y0, int y1)
 {
     if (!s_panel || !src) {
         return ESP_ERR_INVALID_STATE;
     }
+    y0 = y0 < 0 ? 0 : y0;
+    y1 = y1 > h ? h : y1;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t ret = ESP_ERR_INVALID_STATE;
     if (!s_ui_active) {
+        apply_ppa_burst();
         wait_flip();
-        ret = render_back(src, w, h);
+        qos_for_source(w, h);           /* the PPA is idle here */
+        ret = render_back(src, w, h, y0, y1);
         if (ret == ESP_OK) {
             flip();
         }
     }
     xSemaphoreGive(s_lock);
     return ret;
+}
+
+esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h)
+{
+    return tablet_lcd_present_rows(src, w, h, 0, h);
 }
 
 esp_err_t tablet_lcd_scale_to(const uint16_t *src, int w, int h, uint16_t *dst, int dw, int dh, size_t dst_size)
@@ -333,6 +579,7 @@ esp_err_t tablet_lcd_ui_present(const uint16_t *src)
             wait_flip();
             ret = ppa_to_panel(src, TABLET_W, TABLET_H, s_fb[s_back], 0, 0, TABLET_W, TABLET_H, 16, 16);
             s_fb_geom[s_back] = 0;
+            s_fb_seq[s_back] = 0;
             if (ret == ESP_OK) {
                 flip();
                 s_ui_shown = true;
@@ -458,6 +705,7 @@ static void bb_stats_task(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(2000));
         esp_lcd_rgb_bb_stats_t st;
+        if (s_stats_paused) continue;       /* the development link reads them */
         if (esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, false) != ESP_OK) continue;
         if (st.bad_frames || st.long_fill || st.cpu_fills || ++quiet >= 5) {
             esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, true);
@@ -474,6 +722,63 @@ static void bb_stats_task(void *arg)
             quiet = 0;
         }
     }
+}
+
+/* Applied by the next present (under s_lock): the development link must not wait for s_lock,
+ * the graphics task (higher priority) takes it again right after every frame */
+static volatile int s_ppa_burst_req;
+
+static void apply_ppa_burst(void)
+{
+    int bytes = s_ppa_burst_req;
+    if (!bytes) {
+        return;
+    }
+    s_ppa_burst_req = 0;
+    ppa_client_handle_t c = NULL;
+    ppa_client_config_t cfg = {
+        .oper_type = PPA_OPERATION_SRM,
+        .data_burst_length = (ppa_data_burst_length_t)bytes,
+    };
+    if (ppa_register_client(&cfg, &c) == ESP_OK) {
+        ppa_unregister_client(s_ppa);
+        s_ppa = c;
+        ESP_LOGI(TAG, "PPA burst length %d", bytes);
+    }
+}
+
+esp_err_t tablet_lcd_set_ppa_burst(int bytes)
+{
+    if (bytes != 8 && bytes != 16 && bytes != 32 && bytes != 64 && bytes != 128) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_ppa_burst_req = bytes;
+    return ESP_OK;
+}
+
+void tablet_lcd_stats_pause(bool pause)
+{
+    s_stats_paused = pause;
+}
+
+const uint16_t *tablet_lcd_front_fb(int *pw, int *ph)
+{
+    *pw = s_pw;
+    *ph = s_ph;
+    return s_fb[0] ? s_fb[s_back ^ 1] : NULL;
+}
+
+void tablet_lcd_stats_line(char *buf, size_t len, bool reset)
+{
+    esp_lcd_rgb_bb_stats_t st;
+    if (!s_panel || esp_lcd_rgb_panel_get_bb_stats(s_panel, &st, reset) != ESP_OK) {
+        snprintf(buf, len, "no LCD statistics");
+        return;
+    }
+    snprintf(buf, len, "frames %u, bad %u (refills %u..%u, expected %u), caught up %u, unmatched %u | max fill %u us (budget %u us), long %u",
+             (unsigned)st.frames, (unsigned)st.bad_frames, (unsigned)st.bad_min, (unsigned)st.bad_max,
+             (unsigned)st.expected, (unsigned)st.caught_up, (unsigned)st.unmatched,
+             (unsigned)st.max_fill_us, (unsigned)st.budget_us, (unsigned)st.long_fill);
 }
 
 static void lcd_init_task(void *arg)
@@ -497,6 +802,21 @@ esp_err_t tablet_lcd_init(void)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     ESP_RETURN_ON_ERROR(s_init_ret, TAG, "LCD init failed");
 
+    /* The PPA (2D-DMA) must not take the PSRAM from the bounce buffer refill: unthrottled, a
+     * full-screen PPA pass (scaled 640x480 -> 1280x720, rotated: 0.6 MB read, 1.8 MB written in
+     * short rotated bursts) slowed the refill copy so much that up to half of the frames had late
+     * refills (Broken Sword intro and menus). The AXI interconnect's regulator for the 2D-DMA
+     * port limits it to a peak of 1/16 and an average of 1/256 transactions per cycle, with a
+     * token bucket of 8: a full PPA pass takes 55 ms instead of 21 ms, and there are no late
+     * refills even while Broken Sword scrolls (every frame a full PPA pass, about 15 per second).
+     * An average of 1/128 (29 ms) was fine for the intro but left 10-25 % late frames while
+     * scrolling; the peak level and the bucket size made no difference. Partial presents (see
+     * render_back) only pass the changed rows, mostly a few ms. Only for sources larger than
+     * 320x240: tablet_lcd_present_rows() switches it off for the small ones (big_source()).
+     * The development link's "qos" command changes it at run time. */
+    dma2d_qos(true);
+    s_qos_big = 1;
+
     /* Short PPA bursts leave PSRAM bandwidth to the cache line fills of the LCD bounce buffer
      * interrupt (the default is 128 bytes) */
     xTaskCreatePinnedToCore(bb_stats_task, "lcd_stats", 3072, NULL, 1, NULL, 0);
@@ -515,9 +835,27 @@ static portMUX_TYPE s_touch_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t s_touch_cnt;
 static uint16_t s_touch_x[TOUCH_MAX], s_touch_y[TOUCH_MAX];
 
+static volatile bool s_inject_down;
+static volatile uint16_t s_inject_x, s_inject_y;
+
+void tablet_touch_inject(bool down, uint16_t x, uint16_t y)
+{
+    portENTER_CRITICAL(&s_touch_mux);
+    s_inject_x = x < TABLET_W ? x : TABLET_W - 1;
+    s_inject_y = y < TABLET_H ? y : TABLET_H - 1;
+    s_inject_down = down;
+    portEXIT_CRITICAL(&s_touch_mux);
+}
+
 int tablet_touch_get(uint16_t *x, uint16_t *y, int max)
 {
     portENTER_CRITICAL(&s_touch_mux);
+    if (s_inject_down && max > 0) {
+        x[0] = s_inject_x;
+        y[0] = s_inject_y;
+        portEXIT_CRITICAL(&s_touch_mux);
+        return 1;
+    }
     int cnt = s_touch_cnt;
     for (int i = 0; i < cnt && i < max; i++) {
         x[i] = s_touch_x[i];

@@ -113,6 +113,8 @@ private:
 	bool _overlayVisible = false;
 	bool _overlayDirty = true;		//overlay changed since it was last shown
 	bool _lastShownOverlay = true;	//last picture sent to the LCD was the overlay (forces a game redraw)
+	bool _prevValid = false;		//the other surface holds the game picture last presented (dirty refinement)
+	bool refineDirty();
 	int64_t _last_time_updated = 0;
 	int64_t _slowWarnTime = 0;
 	int _slowCount = 0;

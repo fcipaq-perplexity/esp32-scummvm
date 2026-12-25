@@ -53,6 +53,9 @@ void tablet_power_hold(void)
     /* Preload the output latch before the driver is enabled, so the pin never glitches low */
     gpio_set_level(CONFIG_TABLET_POWER_HOLD_GPIO, 1);
     gpio_set_direction(CONFIG_TABLET_POWER_HOLD_GPIO, GPIO_MODE_OUTPUT);
+    /* the development link's "dl" latches the pad (gpio_hold_en) to keep the board on in the ROM
+     * download mode; release it, or the forced power off could not drive it low */
+    gpio_hold_dis(CONFIG_TABLET_POWER_HOLD_GPIO);
     ESP_LOGI(TAG, "Power hold on GPIO %d", CONFIG_TABLET_POWER_HOLD_GPIO);
 #endif
 }

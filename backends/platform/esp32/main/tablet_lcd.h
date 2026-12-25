@@ -27,6 +27,11 @@ esp_err_t tablet_lcd_init(void);
  * centered with black bars. Waits for the previous flip. ESP_ERR_INVALID_STATE while the menu is open. */
 esp_err_t tablet_lcd_present(const uint16_t *src, int w, int h);
 
+/* Same, when only the rows y0..y1-1 of src changed since the last present (same size): the PPA
+ * then only redraws those rows (and the ones of the last present, the other framebuffer lacks
+ * them). Falls back to the whole picture when the framebuffers do not allow it. */
+esp_err_t tablet_lcd_present_rows(const uint16_t *src, int w, int h, int y0, int y1);
+
 /* Aspect ratio correction: 320x200 and 640x400 pictures are shown 4:3 (pixels 1.2x as high as
  * wide, like on the CRT monitors these games were made for) instead of with square pixels.
  * Applies to tablet_lcd_present, tablet_lcd_viewport, tablet_lcd_fit and tablet_lcd_scale_to. */
@@ -64,6 +69,28 @@ esp_err_t tablet_touch_init(void);
 /* Latest contacts for ScummVM in landscape coordinates (none while the menu owns the touch).
  * Returns the number of contacts, fills at most max points. */
 int tablet_touch_get(uint16_t *x, uint16_t *y, int max);
+
+/* Development link (tablet_devlink.c): a remote contact in landscape coordinates that replaces
+ * the controller's contacts while down. */
+void tablet_touch_inject(bool down, uint16_t x, uint16_t y);
+
+/* Development link: PPA burst length (8..128 bytes) and pausing the periodic statistics log
+ * (which resets the statistics) */
+esp_err_t tablet_lcd_set_ppa_burst(int bytes);
+void tablet_lcd_stats_pause(bool pause);
+
+/* Development link: the framebuffer on screen (panel orientation, RGB565, pw x ph). */
+const uint16_t *tablet_lcd_front_fb(int *pw, int *ph);
+
+/* Development link: bounce buffer refill statistics as one line (reset: start a new period; the
+ * statistics task's 2 s / 10 s log then covers less). */
+void tablet_lcd_stats_line(char *buf, size_t len, bool reset);
+
+/* Entry i (0 = newest) of the log of the last 8 PPA panel operations, one line */
+void tablet_lcd_ppa_log_line(int i, char *buf, size_t len);
+
+/* Development link: one PPA pass of rows in_y + in_h of a 640x480 test picture, see tablet_lcd.c */
+int tablet_lcd_ppa_test(int in_y, int in_h, int qos, int timeout_ms);
 
 #ifdef __cplusplus
 }
